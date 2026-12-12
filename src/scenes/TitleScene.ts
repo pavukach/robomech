@@ -1,0 +1,128 @@
+import type { App, Scene } from "../core/app";
+import { h, toast } from "../core/dom";
+import { saveSettings, settings } from "../core/settings";
+import { session } from "../core/session";
+import { CHASSIS } from "../content/mechs";
+import { MAPS } from "../content/maps";
+import { MechModel, PLAYER_COLORS } from "../render/MechModel";
+import { Showroom } from "../render/Showroom";
+import { netMode } from "../net/transport";
+import { sanitizeLoadout } from "../content/loadout";
+
+export class TitleScene implements Scene {
+  private room = new Showroom();
+  private models: MechModel[] = [];
+  private t = 0;
+
+  constructor(private app: App) {}
+
+  enter() {
+    CHASSIS.forEach((c, i) => {
+      const lo = settings.slots.find((l) => l.chassis === c.id) ?? sanitizeLoadout({ chassis: c.id });
+      const m = new MechModel(c, lo, PLAYER_COLORS[i]);
+      const x = (i - 1) * 6.5;
+      m.update({ x, y: 0, z: i === 1 ? 1 : -1, legYaw: -x * 0.06, torsoYaw: -x * 0.06, pitch: 0 }, 0, 0);
+      this.room.stage.add(m.root);
+      this.models.push(m);
+    });
+
+    const name = h("input", { class: "input", value: settings.name, maxlength: "16", placeholder: "Pilot name" }) as HTMLInputElement;
+    name.oninput = () => {
+      settings.name = name.value.trim().slice(0, 16) || "Pilot";
+      saveSettings();
+    };
+
+    const mapSel = h("select", { class: "input" }, ...MAPS.map((m) => h("option", { value: m.id }, m.name))) as HTMLSelectElement;
+    const bots = h("input", { class: "input small", type: "number", min: "0", max: "7", value: "3" }) as HTMLInputElement;
+
+    const practice = async () => {
+      try {
+        const client = await session.startPractice(mapSel.value, Math.max(0, Math.min(7, Number(bots.value) || 0)));
+        const init = client.lastInit ?? (await new Promise((r) => (client.onStart = r)));
+        const { GameScene } = await import("./GameScene");
+        await this.app.go(new GameScene(this.app, client, init as never));
+      } catch (e) {
+        toast(String((e as Error).message ?? e), "error");
+      }
+    };
+
+    const sens = h("input", { type: "range", min: "0.2", max: "3", step: "0.05", value: String(settings.sensitivity) }) as HTMLInputElement;
+    sens.oninput = () => {
+      settings.sensitivity = Number(sens.value);
+      saveSettings();
+    };
+    const inv = h("input", { type: "checkbox", checked: settings.invertY }) as HTMLInputElement;
+    inv.onchange = () => {
+      settings.invertY = inv.checked;
+      saveSettings();
+    };
+
+    const mode = netMode();
+    this.app.ui.append(
+      h(
+        "div",
+        { class: "screen title-screen" },
+        h("h1", { class: "logo" }, "ROBOMECH"),
+        h(
+          "div",
+          { class: "panel menu" },
+          h("label", { class: "field" }, h("span", { class: "label" }, "Callsign"), name),
+          h(
+            "button",
+            {
+              class: "btn primary big",
+              onclick: async () => {
+                const { LobbyScene } = await import("./LobbyScene");
+                void this.app.go(new LobbyScene(this.app));
+              },
+            },
+            "Play Online",
+          ),
+          h(
+            "button",
+            {
+              class: "btn big",
+              onclick: async () => {
+                const { HangarScene } = await import("./HangarScene");
+                void this.app.go(new HangarScene(this.app));
+              },
+            },
+            "Hangar",
+          ),
+          h("div", { class: "practice" }, h("button", { class: "btn", onclick: practice }, "Practice"), mapSel, h("span", { class: "label" }, "AI"), bots),
+          h(
+            "details",
+            { class: "settings" },
+            h("summary", { class: "label" }, "Settings"),
+            h("label", { class: "field" }, h("span", { class: "label" }, "Sensitivity"), sens),
+            h("label", { class: "field" }, h("span", { class: "label" }, "Invert Y"), inv),
+          ),
+        ),
+        h("div", { class: "status-line" }, h("span", { class: `lamp ${mode === "metered" ? "on" : "warn"}` }, mode === "metered" ? "Net online" : "Net local")),
+      ),
+    );
+  }
+
+  update(dt: number) {
+    this.t += dt;
+    const cam = this.room.camera;
+    const a = this.t * 0.08;
+    cam.position.set(Math.sin(a) * 4, 7, 22 + Math.cos(a) * 2);
+    cam.lookAt(0, 4.5, 0);
+    this.models.forEach((m, i) => {
+      const p = m.root.position;
+      const yaw = Math.sin(this.t * 0.4 + i * 2) * 0.35;
+      m.update({ x: p.x, y: 0, z: p.z, legYaw: m.root.rotation.y, torsoYaw: m.root.rotation.y + yaw, pitch: Math.sin(this.t * 0.3 + i) * 0.15 }, 0, dt);
+    });
+    this.app.renderer.render(this.room.scene, cam);
+  }
+
+  resize(w: number, hgt: number) {
+    this.room.resize(w, hgt);
+  }
+
+  exit() {
+    this.models.forEach((m) => m.dispose());
+    this.room.dispose();
+  }
+}
