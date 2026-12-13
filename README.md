@@ -13,6 +13,10 @@ npm run dev
 
 `npm run typecheck` checks types, `npm run build` typechecks and builds. Both `dev` and `build` run the map bake (`npm run bake` runs it alone); its output in `src/generated/` is not checked in.
 
+### GitHub Pages
+
+Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. Each push to `main` builds and publishes `dist/` at [pavukach.github.io/robomech/](https://pavukach.github.io/robomech/). To redeploy, run **Actions → Deploy to GitHub Pages → Run workflow** on `main`.
+
 ### Network modes
 
 | Mode | When | How it works |
