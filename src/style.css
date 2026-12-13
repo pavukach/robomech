@@ -487,11 +487,8 @@ input[type="range"] {
 .grp {
   font-family: var(--font-mono);
 }
-.grp.g1 {
-  color: var(--steel);
-}
-.grp.g2 {
-  color: var(--amber);
+.wrow.off {
+  opacity: 0.45;
 }
 
 /* stat table (hangar + carousel) */
@@ -1110,11 +1107,14 @@ input[type="range"] {
 }
 .doll {
   display: grid;
-  grid-template-columns: 46px 56px 46px;
-  grid-template-rows: 48px 36px;
+  grid-template-columns: repeat(3, 42px);
+  grid-template-rows: 22px 34px 28px;
   gap: 3px;
 }
+/* a square that fills from the bottom with its HP level; colour follows the level */
 .part {
+  position: relative;
+  overflow: hidden;
   border: 1px solid var(--edge);
   background: var(--hull-0);
   display: flex;
@@ -1122,13 +1122,27 @@ input[type="range"] {
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
+  line-height: 1.1;
+}
+.part .fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  background: currentColor;
+  opacity: 0.3;
+}
+.part .n,
+.part .v {
+  position: relative;
 }
 .part .n {
   font-size: 9px;
   color: var(--text-2);
 }
 .part .v {
-  font-size: 13px;
+  font-size: 12px;
 }
 .part[data-level="ok"] {
   border-color: var(--green);
@@ -1141,28 +1155,16 @@ input[type="range"] {
 .part[data-level="crit"] {
   border-color: var(--red);
   color: var(--red);
-  background: rgba(196, 80, 59, 0.15);
 }
 .part[data-level="dead"] {
   border-color: var(--edge);
   color: #555;
+}
+.part[data-level="dead"] .v {
   text-decoration: line-through;
 }
-.part-larm {
-  grid-column: 1;
-  grid-row: 1;
-}
-.part-torso {
-  grid-column: 2;
-  grid-row: 1;
-}
-.part-rarm {
-  grid-column: 3;
-  grid-row: 1;
-}
-.part-legs {
-  grid-column: 2;
-  grid-row: 2;
+.part.empty {
+  opacity: 0.25;
 }
 
 .weapons {

@@ -2,7 +2,7 @@ import { randomCode } from "./rng";
 import { currentLoadout, settings } from "./settings";
 import { RoomHost } from "../net/RoomHost";
 import { RoomClient } from "../net/RoomClient";
-import { createClientTransport, createDirectory, createHostTransport, NoHostError, type ClientTransport } from "../net/transport";
+import { createClientTransport, createDirectory, createHostTransport, netMode, NoHostError, type ClientTransport } from "../net/transport";
 import type { RoomSettings } from "../net/protocol";
 import { PUBLIC_ROOMS, publicRoomSettings, type PublicRoom } from "../content/rooms";
 
@@ -19,7 +19,8 @@ class Session {
   async hostRoom(rs: RoomSettings, code = randomCode()): Promise<RoomClient> {
     this.leave();
     const directory = rs.public ? createDirectory() : null;
-    if (directory) await directory.start(() => {});
+    // the status connection and the room join are independent: run them side by side. Status is optional.
+    const directoryReady = directory ? directory.start(() => {}).catch(() => {}) : Promise.resolve();
     const host = new RoomHost(code, rs, createHostTransport(), directory);
     let conflict = false;
     const yieldRoom = () => {
@@ -34,7 +35,7 @@ class Session {
       yieldRoom();
     };
     try {
-      const ch = await host.open();
+      const [ch] = await Promise.all([host.open(), directoryReady]);
       this.host = host;
       this.client = new RoomClient(ch, true);
       this.client.join(settings.name, currentLoadout());
@@ -63,7 +64,7 @@ class Session {
     this.leave();
     const t = createClientTransport();
     try {
-      const ch = await t.connect(room.code, { discoverMs: 3500 });
+      const ch = await t.connect(room.code, { discoverMs: netMode() === "metered" ? 2500 : 600 });
       return this.attachClient(t, ch);
     } catch (e) {
       t.close();

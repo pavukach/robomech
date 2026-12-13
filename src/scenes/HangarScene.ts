@@ -2,6 +2,7 @@ import type { App, Scene } from "../core/app";
 import { h } from "../core/dom";
 import { currentLoadout, saveSettings, settings, SLOT_COUNT } from "../core/settings";
 import { session } from "../core/session";
+import { GAME } from "../content/data";
 import { CHASSIS, chassis } from "../content/mechs";
 import { weapon, weaponOrNull, weaponsForClass } from "../content/weapons";
 import { sanitizeLoadout, type Loadout } from "../content/loadout";
@@ -110,13 +111,13 @@ export class HangarScene implements Scene {
             h(
               "button",
               {
-                class: `btn small grp g${lo.groups[i]}`,
+                class: "btn small grp",
                 onclick: () => {
-                  lo.groups[i] = lo.groups[i] === 1 ? 2 : 1;
+                  lo.groups[i] = (lo.groups[i] % GAME.fireGroups) + 1;
                   this.commit(lo);
                 },
               },
-              lo.groups[i] === 1 ? "LMB" : "RMB",
+              `G${lo.groups[i]}`,
             ),
           );
         }),

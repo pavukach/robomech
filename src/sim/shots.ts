@@ -1,8 +1,9 @@
 import type { Loadout } from "../content/loadout";
 import type { ChassisDef, V3 } from "../content/mechs";
+import { GAME } from "../content/data";
 import type { WeaponDef } from "../content/weapons";
 import { hashRand } from "../core/rng";
-import type { InputCmd } from "../net/protocol";
+import { F_RELOAD, groupBit, type InputCmd } from "../net/protocol";
 import { angleDiff, applySpread, dirFrom, mountMuzzle, normalize, type Pose } from "./kinematics";
 import type { WeaponState } from "./weaponState";
 
@@ -20,8 +21,8 @@ export function projId(pid: number, seq: number, mount: number, pellet: number):
 
 // Weapons converge on the aim point (so shots land on the crosshair despite arm offsets), but only
 // while the torso is lined up with the camera; as it lags behind they fade to firing straight ahead.
-const CONVERGE_FULL = (3 * Math.PI) / 180; // torso within this of the camera yaw: full convergence
-const CONVERGE_NONE = (10 * Math.PI) / 180; // beyond this: none
+const CONVERGE_FULL = (GAME.converge.fullDeg * Math.PI) / 180; // torso within this of the camera yaw: full convergence
+const CONVERGE_NONE = (GAME.converge.noneDeg * Math.PI) / 180; // beyond this: none
 
 /**
  * Direction a weapon fires: its torso-forward `fwd`, pulled toward the aim point `to`
@@ -30,7 +31,7 @@ const CONVERGE_NONE = (10 * Math.PI) / 180; // beyond this: none
  */
 export function weaponAim(fwd: V3, to: V3, yawErr: number): V3 {
   const dist = Math.hypot(to[0], to[1], to[2]);
-  if (dist <= 4) return fwd;
+  if (dist <= GAME.converge.minDist) return fwd;
   const nd = normalize(to);
   if (nd[0] * fwd[0] + nd[1] * fwd[1] + nd[2] * fwd[2] <= 0.5) return fwd;
   const w = Math.max(0, Math.min(1, (CONVERGE_NONE - yawErr) / (CONVERGE_NONE - CONVERGE_FULL)));
@@ -46,21 +47,20 @@ export function stepWeapons(
   c: ChassisDef,
   loadout: Loadout,
   weapons: (WeaponState | null)[],
-  mountDisabled: (i: number) => boolean,
   pose: Pose,
   cmd: InputCmd,
   pid: number,
   dt: number,
   out: Shot[] | null,
 ): void {
-  const reload = (cmd.f & 4) !== 0;
+  const reload = (cmd.f & F_RELOAD) !== 0;
   const yawErr = Math.abs(angleDiff(cmd.y, pose.torsoYaw));
   for (let i = 0; i < weapons.length; i++) {
     const w = weapons[i];
     if (!w) continue;
     const group = loadout.groups[i] ?? 1;
-    const trigger = (cmd.f & group) !== 0;
-    const n = w.step(dt, trigger, reload, mountDisabled(i) || w.hp <= 0);
+    const trigger = (cmd.f & groupBit(group)) !== 0;
+    const n = w.step(dt, trigger, reload, w.hp <= 0);
     if (!n || !out) continue;
     const origin = mountMuzzle(c, i, pose);
     const fwd = dirFrom(pose.torsoYaw, pose.pitch);

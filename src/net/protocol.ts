@@ -55,13 +55,13 @@ export interface InputCmd {
   mz: number; // forward (-1..1)
   y: number; // torso yaw (= camera yaw)
   p: number; // pitch
-  f: number; // bit 1 = group1, 2 = group2, 4 = reload, 8 = jump
+  f: number; // input flags: bits 0..4 = fire groups 1..5 (see F_* below)
   a: [number, number, number]; // aim point
   rt: number; // client's render tick (for hit rewind)
 }
 
-/** snapshot mech tuple: id, x, y, z, legYaw, torsoYaw, pitch, alive, hpT, hpL, hpR, hpLegs, respawnIn */
-export type SnapMech = [number, number, number, number, number, number, number, number, number, number, number, number, number];
+/** snapshot mech tuple: id, x, y, z, legYaw, torsoYaw, pitch, alive, hpTorso, hpLegs, offline-weapons bitmask (bit = mount index), respawnIn */
+export type SnapMech = [number, number, number, number, number, number, number, number, number, number, number, number];
 
 /** fx: ["h", mechId, mountIdx, ex, ey, ez] hitscan tracer to end point
  *      ["p", mechId, mountIdx, seq, pellet, ox, oy, oz, dx, dy, dz] projectile spawn */
@@ -101,3 +101,9 @@ export type HostMsg =
   | { t: "roster"; players: PlayerInfo[]; scores: ScoreEntry[] }
   | { t: "end"; scores: ScoreEntry[]; teamScores: [number, number]; winner: string }
   | Snapshot;
+
+/** InputCmd.f flags. Fire group g (1..5) is bit g - 1. */
+export const F_GROUPS = 31;
+export const F_RELOAD = 32;
+export const F_JUMP = 64;
+export const groupBit = (g: number): number => 1 << (g - 1);

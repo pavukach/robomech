@@ -1,0 +1,69 @@
+# Models
+
+Shapes: `src/models/`. Rig, animation, materials: `src/render/MechModel.ts`. Maps are not covered yet.
+
+## Models as code
+
+There are no asset files. Every mech and weapon is a function that places primitives; geometry is built when the game loads, so editing the code and reloading regenerates the model.
+
+| File | Holds |
+|---|---|
+| `src/models/kit.ts` | Primitives, merged into one flat-shaded geometry per material |
+| `src/models/mechs.ts` | One spec per chassis: leg rig plus a function per bone |
+| `src/models/weapons.ts` | One function per weapon model |
+| `src/models/viewer.ts`, `models.html` | Dev viewer |
+
+**Viewer:** `npm run dev`, open `/models.html`; edits hot-reload. Options in the query string, listed at the top of `viewer.ts` (`show=mechs|weapons|<chassis>`, `walk`, `pitch`, `dead`, `cam`, `zoom`, `w`).
+
+**Primitives:** `block` (box with taper, shift, chamfer), `band` (accent stripe around a block), `rod` (prism between two points: barrels, joints), `hull` (convex hull of points), `panel` (plate through four points). `mirror: true` adds the x-mirrored copy.
+
+## Style
+
+- **Low poly, flat shaded.** No smooth normals, no textures. Few-sided prisms.
+- **Chamfer, don't round.** Bevels and tapers make wedges and slopes.
+- **Readable silhouette per class.**
+- A model picks a **material slot**; the renderer sets the colour: `body` (chassis colour), `dark` (frame, joints), `metal` (barrels), `accent` (player or team colour), `glass` (visors), `glow` (the weapon's colour, emissive). A dead mech darkens and stops glowing.
+
+## Fit rules
+
+Models are drawn around the gameplay data; they never set it.
+
+- Parts stay roughly inside their hitboxes; small parts may poke out.
+- Thigh and shin lengths are computed from hip height and the rest pose, so soles touch the ground and feet stay level.
+- **Each arm pivots at its hardpoint**, so a drawn muzzle is exactly where the sim fires from.
+- Weapons are built along +Z with the origin at the hardpoint and the muzzle at the class barrel length (`data/game.json`). Cross-sections scale by class.
+- Shoulder hardpoints above the torso get a pylon.
+- The right side is the mirror of the left.
+
+## Chassis
+
+- **Wisp:** scout. Wedge cockpit with a sloped visor, dorsal fin, antenna, jump-jet nozzles, slim arm pods, reverse-joint bird legs.
+- **Bastion:** line mech. Broad chest, head sunk into it, vented backpack, pauldrons, heavy forearms, human legs.
+- **Goliath:** fortress. Wide hull with a sloped front plate, visor under a brow, chest turret socket, exhaust stacks, huge arm housings, thick legs.
+
+Animation is shared: walk cycle on top of the rest pose, bob, tucked legs when airborne, kneel and slump when dead. Arms and torso weapons pitch with the aim.
+
+## Weapon models
+
+| Model | Used by |
+|---|---|
+| `smg` | Needler |
+| `laser` | Laser, Laser-MX, Laser-HX |
+| `seer` | Seer-S, Seer-M |
+| `revolver` | Sling |
+| `pod` | Salvo (2 × 2 missile box) |
+| `salvo` | Burst (3 × 2 missile box) |
+| `plasma` | Cooker |
+| `cannon` | Pnch |
+| `twin` | Pnch-S |
+| `rail` | Pnch-R |
+| `gatling` | Vulkan-L, Vulkan-H |
+
+Weapons that share a model differ only in class scale and barrel length.
+
+## Decisions
+
+- **"Models as code, regenerable and easy to tweak"** was read as models built at load time from code, not as a generator that exports assets.
+- **"Low poly"** = flat shading, low-side prisms, chamfered and tapered blocks.
+- **Arm pivot moved to the hardpoint** so the drawn and real muzzle agree when aiming up or down.
+- The silhouettes (scout / line / fortress, reverse-joint Wisp) were chosen in this remake.

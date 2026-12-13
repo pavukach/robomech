@@ -1,0 +1,100 @@
+/**
+ * Dev-only model viewer: `npm run dev`, open /models.html. Edits to src/models/ hot-reload.
+ * Query: show=mechs|weapons|<chassis id>, w=<n> (n-th weapon of each class on the mechs),
+ * walk=1, pitch=<rad>, yaw=<deg>, dead=1, cam=<deg> (camera orbit angle), zoom=<x>.
+ */
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { CHASSIS, chassis } from "../content/mechs";
+import { WEAPONS, weaponsForClass, type MountClass } from "../content/weapons";
+import { MechModel, PLAYER_COLORS, WeaponModel } from "../render/MechModel";
+import { Showroom } from "../render/Showroom";
+
+const q = new URLSearchParams(location.search);
+const show = q.get("show") ?? "mechs";
+const wi = Number(q.get("w") ?? 0);
+const walk = q.get("walk") === "1";
+const pitch = Number(q.get("pitch") ?? 0);
+const yaw = (Number(q.get("yaw") ?? 0) * Math.PI) / 180;
+const dead = q.get("dead") === "1";
+const camAngle = (Number(q.get("cam") ?? 25) * Math.PI) / 180;
+const zoom = Number(q.get("zoom") ?? 1);
+
+const canvas = document.getElementById("gl") as HTMLCanvasElement;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const room = new Showroom();
+const cam = room.camera;
+const controls = new OrbitControls(cam, canvas);
+const mechs: MechModel[] = [];
+const label = document.getElementById("label")!;
+
+function loadoutFor(id: string) {
+  const c = chassis(id);
+  const pick = (cls: MountClass) => {
+    const list = weaponsForClass(cls);
+    return list[wi % list.length]?.id ?? null;
+  };
+  return { chassis: c.id, weapons: c.mounts.map((m) => pick(m.cls)), groups: c.mounts.map((m) => m.group) };
+}
+
+let size = 8;
+let centreY = 3;
+if (show === "weapons") {
+  const classes: MountClass[] = ["light", "medium", "heavy"];
+  classes.forEach((cls, row) => {
+    const list = WEAPONS.filter((w) => w.cls === cls);
+    list.forEach((w, i) => {
+      const m = new WeaponModel(w);
+      m.root.position.set((i - 2.5) * 4, 1 + (2 - row) * 1.8, 0);
+      m.root.rotation.y = Math.PI / 2 + yaw;
+      room.stage.add(m.root);
+    });
+  });
+  label.textContent = classes.map((c) => `${c}: ${WEAPONS.filter((w) => w.cls === c).map((w) => w.name).join(", ")}`).reverse().join("\n");
+  size = 13;
+  centreY = 2.8;
+} else {
+  const ids = show === "mechs" ? CHASSIS.map((c) => c.id) : [show];
+  ids.forEach((id, i) => {
+    const c = chassis(id);
+    const m = new MechModel(c, loadoutFor(id), PLAYER_COLORS[i]);
+    m.root.userData.x = (i - (ids.length - 1) / 2) * 7.5;
+    m.setState(!dead);
+    room.stage.add(m.root);
+    mechs.push(m);
+  });
+  label.textContent = ids.map((id) => `${id}: ${loadoutFor(id).weapons.join(", ")}`).join("\n");
+  size = ids.length > 1 ? 13 : 7;
+  centreY = ids.length > 1 ? 3.2 : 3.6;
+}
+
+const dist = (size * 1.6) / zoom;
+cam.position.set(Math.sin(camAngle) * dist, centreY + size * 0.25, Math.cos(camAngle) * dist);
+controls.target.set(0, centreY, 0);
+controls.update();
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  room.resize(innerWidth, innerHeight);
+}
+addEventListener("resize", resize);
+resize();
+
+let last = performance.now();
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  for (const m of mechs) {
+    const speed = walk ? 8 : 0;
+    m.update({ x: m.root.userData.x, y: 0, z: 0, legYaw: yaw, torsoYaw: yaw, pitch }, speed, dead ? 0.5 : dt);
+  }
+  controls.update();
+  renderer.render(room.scene, cam);
+});

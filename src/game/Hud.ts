@@ -1,4 +1,4 @@
-import { COMPONENTS, type ChassisDef, type Component } from "../content/mechs";
+import type { ChassisDef, HpPart } from "../content/mechs";
 import type { Loadout } from "../content/loadout";
 import { h } from "../core/dom";
 import { WState, type WeaponState } from "../sim/weaponState";
@@ -12,13 +12,22 @@ export interface ScoreRow {
   chassis: string;
 }
 
-const PART_LABEL: Record<Component, string> = { torso: "CT", larm: "LA", rarm: "RA", legs: "LG" };
+/** short hardpoint codes for the diagram squares (the chest mount is "CH": "CT" is the torso) */
+const MOUNT_LABEL: Record<string, string> = { la: "LA", ra: "RA", ls: "LS", rs: "RS", ct: "CH" };
+
+type Cell = { box: HTMLElement; fill: HTMLElement; val: HTMLElement };
+
+function level(f: number): string {
+  return f <= 0 ? "dead" : f < 0.35 ? "crit" : f < 0.7 ? "warn" : "ok";
+}
 
 export class Hud {
   root: HTMLElement;
   private weaponsEl = h("div", { class: "mfd-body weapons" });
   private dollEl = h("div", { class: "doll" });
-  private dollParts = new Map<Component, { box: HTMLElement; val: HTMLElement }>();
+  /** damage diagram squares: torso, legs, and one per weapon mount */
+  private dollParts = new Map<HpPart, Cell>();
+  private dollWeapons: Cell[] = [];
   private legCanvas = h("canvas", { class: "legs", width: 88, height: 88 });
   private abilityFill = h("div", { class: "bar-fill" });
   private abilityName = h("span", { class: "ab-name" });
@@ -36,7 +45,7 @@ export class Hud {
   private boardEl = h("div", { class: "hud-board hidden" });
   private overlayEl = h("div", { class: "hud-overlay hidden" });
   tagsEl = h("div", { class: "hud-tags" });
-  private weaponRows: { row: HTMLElement; bar: HTMLElement; ammo: HTMLElement; state: HTMLElement; dur: HTMLElement }[] = [];
+  private weaponRows: { group: number; row: HTMLElement; bar: HTMLElement; ammo: HTMLElement; state: HTMLElement; dur: HTMLElement }[] = [];
   private msgTimer = 0;
   private hitTimer = 0;
   private lastLeg = NaN;
@@ -66,15 +75,38 @@ export class Hud {
       this.overlayEl,
     );
     parent.append(this.root);
-    for (const c of COMPONENTS) {
-      const val = h("span", { class: "v" });
-      const box = h("div", { class: `part part-${c}` }, h("span", { class: "n" }, PART_LABEL[c]), val);
-      this.dollParts.set(c, { box, val });
-      this.dollEl.append(box);
-    }
+  }
+
+  private cell(label: string, col: number, row: number, cls = ""): Cell {
+    const fill = h("i", { class: "fill" });
+    const val = h("span", { class: "v" });
+    const box = h("div", { class: `part ${cls}` }, fill, h("span", { class: "n" }, label), val);
+    box.style.gridColumn = String(col);
+    box.style.gridRow = String(row);
+    this.dollEl.append(box);
+    return { box, fill, val };
+  }
+
+  /** build the diagram: torso and legs in the middle column, each weapon where its hardpoint is */
+  private setupDoll(c: ChassisDef) {
+    this.dollEl.replaceChildren();
+    this.dollParts.set("torso", this.cell("CT", 2, 2));
+    this.dollParts.set("legs", this.cell("LG", 2, 3));
+    this.dollWeapons = c.mounts.map((m) => {
+      const col = m.offset[0] > 0.5 ? 1 : m.offset[0] < -0.5 ? 3 : 2; // +X is the mech's left
+      return this.cell(MOUNT_LABEL[m.id] ?? m.id.toUpperCase(), col, m.comp === "torso" ? 1 : 2, `cls-${m.cls}`);
+    });
+  }
+
+  private setCell(cell: Cell, hp: number, max: number) {
+    const f = max > 0 ? Math.max(0, Math.min(1, hp / max)) : 0;
+    cell.val.textContent = String(Math.max(0, Math.ceil(hp)));
+    cell.fill.style.height = `${Math.round(f * 100)}%`;
+    cell.box.dataset.level = level(f);
   }
 
   setupWeapons(loadout: Loadout, c: ChassisDef, names: (string | null)[]) {
+    this.setupDoll(c);
     this.weaponsEl.replaceChildren();
     this.weaponRows = [];
     c.mounts.forEach((m, i) => {
@@ -85,7 +117,7 @@ export class Hud {
       const row = h(
         "div",
         { class: `wrow cls-${m.cls}` },
-        h("span", { class: "grp" }, loadout.groups[i] === 1 ? "L" : "R"),
+        h("span", { class: "grp" }, String(loadout.groups[i])),
         h("span", { class: "wname" }, names[i] ?? "—"),
         dur,
         ammo,
@@ -93,8 +125,13 @@ export class Hud {
         h("div", { class: "bar" }, bar),
       );
       this.weaponsEl.append(row);
-      this.weaponRows.push({ row, bar, ammo, state, dur });
+      this.weaponRows.push({ group: loadout.groups[i], row, bar, ammo, state, dur });
     });
+  }
+
+  /** dim the weapons whose fire group is switched off (mask bit g - 1) */
+  setGroups(mask: number) {
+    for (const r of this.weaponRows) r.row.classList.toggle("off", (mask & (1 << (r.group - 1))) === 0);
   }
 
   /** dist = range-finder distance, used to flag weapons out of effective range */
@@ -111,7 +148,7 @@ export class Hud {
       r.ammo.textContent = noClip ? "--" : `${String(w.ammo).padStart(2, "0")}/${w.def.clip}`;
       const f = w.hp / w.def.hp;
       r.dur.textContent = String(Math.max(0, Math.ceil(w.hp)));
-      r.dur.dataset.level = f <= 0 ? "dead" : f < 0.35 ? "crit" : f < 0.7 ? "warn" : "ok";
+      r.dur.dataset.level = level(f);
       let s = "";
       let cls = "";
       if (w.state === WState.Reloading && !noClip) [s, cls] = ["Reload", "reloading"];
@@ -124,13 +161,18 @@ export class Hud {
     });
   }
 
-  updateHp(c: ChassisDef, hp: Record<Component, number>) {
-    for (const comp of COMPONENTS) {
-      const p = this.dollParts.get(comp)!;
-      const f = Math.max(0, hp[comp] / c.hp[comp]);
-      p.val.textContent = String(Math.max(0, Math.ceil(hp[comp])));
-      p.box.dataset.level = f <= 0 ? "dead" : f < 0.35 ? "crit" : f < 0.7 ? "warn" : "ok";
-    }
+  /** fill the diagram squares from torso/legs HP and every weapon's durability */
+  updateDoll(c: ChassisDef, hp: Record<HpPart, number>, weapons: (WeaponState | null)[]) {
+    this.setCell(this.dollParts.get("torso")!, hp.torso, c.hp.torso);
+    this.setCell(this.dollParts.get("legs")!, hp.legs, c.hp.legs);
+    this.dollWeapons.forEach((cell, i) => {
+      const w = weapons[i];
+      cell.box.classList.toggle("empty", !w);
+      if (w) {
+        this.setCell(cell, w.hp, w.def.hp);
+        cell.box.title = w.def.name;
+      }
+    });
   }
 
   /** legs heading and camera heading, both relative to the torso (radians) */

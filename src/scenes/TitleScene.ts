@@ -57,6 +57,12 @@ export class TitleScene implements Scene {
       saveSettings();
     };
 
+    const swap = h("input", { type: "checkbox", checked: settings.swapFire }) as HTMLInputElement;
+    swap.onchange = () => {
+      settings.swapFire = swap.checked;
+      saveSettings();
+    };
+
     const mode = netMode();
     this.app.ui.append(
       h(
@@ -96,6 +102,7 @@ export class TitleScene implements Scene {
             h("summary", { class: "label" }, "Settings"),
             h("label", { class: "field" }, h("span", { class: "label" }, "Sensitivity"), sens),
             h("label", { class: "field" }, h("span", { class: "label" }, "Invert Y"), inv),
+            h("label", { class: "field" }, h("span", { class: "label" }, "Swap fire buttons"), swap),
           ),
         ),
         h("div", { class: "status-line" }, h("span", { class: `lamp ${mode === "metered" ? "on" : "warn"}` }, mode === "metered" ? "Net online" : "Net local")),

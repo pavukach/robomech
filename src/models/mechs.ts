@@ -1,0 +1,273 @@
+/**
+ * Chassis models. One spec per chassis id; every part is built in its bone's local space.
+ * Spec: docs/models.md. Sizes come from the chassis dims (hitboxes) wherever they can,
+ * so a model follows when the dims change.
+ */
+import type { ChassisDef, MountDef } from "../content/mechs";
+import { Parts, type V3 } from "./kit";
+
+export interface LegRig {
+  /** 1 = knee bends forward like a human's, -1 = reverse joint (bird leg) */
+  knee: 1 | -1;
+  /** rest angles in radians (rotation about X, + swings the lower end back): thigh, shin relative to thigh */
+  thigh: number;
+  shin: number;
+  /** shin length / thigh length */
+  ratio: number;
+  /** ankle height above the sole */
+  ankle: number;
+}
+
+export interface MechSpec {
+  leg: LegRig;
+  /** hip bone: origin at hip height, centre of the mech */
+  hips(p: Parts, c: ChassisDef): void;
+  /** left thigh: origin at the hip joint, hangs down to (0, -len, 0). The right leg is the mirror. */
+  thigh(p: Parts, len: number, c: ChassisDef): void;
+  /** left shin: origin at the knee, hangs down to the ankle at (0, -len, 0) */
+  shin(p: Parts, len: number, c: ChassisDef): void;
+  /** left foot: origin at the ankle, kept level, sole at y = -leg.ankle */
+  foot(p: Parts, c: ChassisDef): void;
+  /** torso bone: origin at the torso pivot. Static shoulders and weapon pylons belong here. */
+  torso(p: Parts, c: ChassisDef): void;
+  /** left arm: origin at the arm's hardpoint, which is also the pitch pivot. The right arm is the mirror. */
+  arm(p: Parts, c: ChassisDef, m: MountDef): void;
+}
+
+/** thigh and shin lengths that put the sole exactly on the ground at rest */
+export function legLengths(c: ChassisDef, r: LegRig): [number, number] {
+  const drop = c.dims.legH - r.ankle;
+  const thigh = drop / (Math.cos(r.thigh) + r.ratio * Math.cos(r.thigh + r.shin));
+  return [thigh, thigh * r.ratio];
+}
+
+/** arm hitbox centre relative to the arm hardpoint */
+function armCentre(c: ChassisDef, m: MountDef): [number, number] {
+  return [c.dims.armY - m.offset[1], -m.offset[2]];
+}
+
+/** dark posts from the torso top up to each shoulder hardpoint */
+function pylons(p: Parts, c: ChassisDef, topY: number, w: number) {
+  for (const m of c.mounts) {
+    const [x, y, z] = m.offset;
+    if (m.comp !== "torso" || y < topY) continue;
+    const y0 = topY - 0.3;
+    const y1 = y - 0.1;
+    p.block("dark", [w, y1 - y0, w * 1.8], { at: [x, (y0 + y1) / 2, z - w * 0.4], bevel: 0.05, taper: [0.8, 0.9] });
+    p.rod("metal", w * 0.35, [x, y0, z + w * 0.4], [x, y1, z + w * 0.2]);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// WISP: light scout. Reverse-joint legs, wedge cockpit pod, jump jets on the back.
+// ---------------------------------------------------------------------------
+const wisp: MechSpec = {
+  leg: { knee: -1, thigh: 0.45, shin: -0.9, ratio: 1, ankle: 0.35 },
+
+  hips(p, c) {
+    const x = c.dims.legX;
+    p.block("dark", [x * 2 - 0.3, 0.45, 0.6], { at: [0, -0.05, 0], bevel: 0.1 });
+    p.block("body", [0.6, 0.35, 0.5], { at: [0, -0.2, 0.15], taper: [1.3, 1], bevel: 0.06 });
+  },
+
+  thigh(p, len) {
+    p.rod("dark", 0.22, [-0.28, 0, 0], [0.28, 0, 0], { sides: 8 });
+    p.block("body", [0.3, len, 0.36], { at: [0, -len / 2, 0], taper: [1.3, 1.4], bevel: 0.06 });
+    p.block("accent", [0.36, len * 0.35, 0.3], { at: [0, -len * 0.3, 0.05], taper: [1.1, 1.2], bevel: 0.05 });
+  },
+
+  shin(p, len) {
+    p.rod("dark", 0.17, [-0.22, 0, 0], [0.22, 0, 0], { sides: 8 });
+    p.block("body", [0.22, len, 0.26], { at: [0, -len / 2, 0], taper: [1.3, 1.5], bevel: 0.05 });
+    p.rod("metal", 0.05, [0, -0.15, -0.2], [0, -len * 0.85, -0.12]);
+    p.rod("dark", 0.12, [-0.16, -len, 0], [0.16, -len, 0], { sides: 8 });
+  },
+
+  foot(p) {
+    p.block("dark", [0.28, 0.25, 0.32], { at: [0, -0.1, 0], bevel: 0.05 });
+    for (const s of [1, -1])
+      p.block("body", [0.17, 0.16, 0.7], { at: [s * 0.12, -0.27, 0.36], rot: [0, s * 0.25, 0], taper: [0.7, 0.6], shift: [0, -0.1], bevel: 0.04 });
+    p.block("dark", [0.13, 0.14, 0.4], { at: [0, -0.28, -0.26], rot: [0, 0, 0], taper: [0.7, 0.5], shift: [0, 0.1], bevel: 0.03 });
+  },
+
+  torso(p, c) {
+    // core pod and the sloped cockpit nose
+    const core = { at: [0, 0.05, -0.15] as V3, taper: [0.85, 0.8] as [number, number], bevel: 0.15 };
+    p.block("body", [1.7, 1.3, 1.7], core);
+    p.band("accent", [1.7, 1.3, 1.7], core, 0.12, 0.3, 0.03);
+    const nose: V3 = [1.1, 0.85, 0.6];
+    p.block("body", nose, { at: [0, 0, 0.7], taper: [0.8, 0.5], shift: [0, -0.1], bevel: 0.08 });
+    p.panel("glass", slopeQuad(nose, [0, 0, 0.7], 0.8, 0.5, -0.1, 0.55, 0.92, 0.7), 0.05);
+    // dorsal fin
+    p.hull("accent", [
+      [0.05, 0.6, -0.9], [-0.05, 0.6, -0.9],
+      [0.05, 0.7, 0.1], [-0.05, 0.7, 0.1],
+      [0.04, 1.2, -0.85], [-0.04, 1.2, -0.85],
+    ]);
+    // jump jets
+    p.block("dark", [1.1, 1.0, 0.35], { at: [0, 0.05, -1.0], taper: [0.9, 0.8], bevel: 0.08 });
+    for (const s of [1, -1]) {
+      p.rod("metal", 0.17, [s * 0.32, -0.35, -1.02], [s * 0.32, -0.75, -1.05], { sides: 8, r2: 0.22 });
+      p.rod("glass", 0.15, [s * 0.32, -0.72, -1.05], [s * 0.32, -0.77, -1.05], { sides: 8 });
+    }
+    p.rod("dark", 0.03, [0.55, 0.6, -0.6], [0.65, 1.5, -0.75], { sides: 4 });
+    // shoulders
+    p.rod("dark", 0.2, [0.7, 0.1, -0.1], [c.dims.armX - 0.3, 0.1, -0.1], { sides: 8, mirror: true });
+    pylons(p, c, 0.6, 0.26);
+  },
+
+  arm(p, c, m) {
+    const [ay, az] = armCentre(c, m);
+    const upper = { at: [0, ay + 0.2, az + 0.05] as V3, taper: [0.85, 0.9] as [number, number], bevel: 0.1 };
+    p.block("body", [0.7, 0.8, 1.2], upper);
+    p.band("accent", [0.7, 0.8, 1.2], upper, 0.45, 0.7, 0.03);
+    p.block("dark", [0.4, 0.3, 1.1], { at: [0, ay - 0.2, az + 0.3], bevel: 0.05 });
+    p.rod("dark", 0.18, [-0.28, ay + 0.15, az - 0.6], [0.28, ay + 0.15, az - 0.6], { sides: 8 });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// BASTION: medium line mech. Human legs, broad chest, small head, shoulder pauldrons.
+// ---------------------------------------------------------------------------
+const bastion: MechSpec = {
+  leg: { knee: 1, thigh: -0.3, shin: 0.6, ratio: 1, ankle: 0.4 },
+
+  hips(p, c) {
+    const x = c.dims.legX;
+    p.block("dark", [x * 2 - 0.3, 0.6, 0.9], { at: [0, 0, 0], bevel: 0.12 });
+    p.block("body", [0.7, 0.55, 0.3], { at: [0, -0.15, 0.48], taper: [1.4, 1], bevel: 0.06 });
+  },
+
+  thigh(p, len) {
+    p.rod("dark", 0.28, [-0.36, 0, 0], [0.36, 0, 0], { sides: 8 });
+    p.block("body", [0.46, len, 0.55], { at: [0, -len / 2, 0], taper: [1.3, 1.2], bevel: 0.08 });
+    p.rod("metal", 0.07, [0.3, -0.25, 0.05], [0.28, -len + 0.25, 0.05]);
+  },
+
+  shin(p, len) {
+    p.rod("dark", 0.23, [-0.3, 0, 0], [0.3, 0, 0], { sides: 8 });
+    p.block("accent", [0.5, 0.5, 0.25], { at: [0, -0.05, 0.3], taper: 0.7, bevel: 0.05 });
+    p.block("body", [0.42, len, 0.46], { at: [0, -len / 2, -0.02], taper: [1.25, 1.3], bevel: 0.08 });
+    p.block("body", [0.46, len * 0.55, 0.16], { at: [0, -len * 0.5, 0.28], taper: [1.15, 1], bevel: 0.04 });
+    p.rod("metal", 0.06, [0, -0.3, -0.28], [0, -len + 0.3, -0.22]);
+    p.rod("dark", 0.17, [-0.22, -len, 0], [0.22, -len, 0], { sides: 8 });
+  },
+
+  foot(p) {
+    p.block("dark", [0.4, 0.3, 0.4], { at: [0, -0.12, 0], bevel: 0.06 });
+    p.block("body", [0.7, 0.25, 1.15], { at: [0, -0.275, 0.12], taper: [0.85, 0.75], shift: [0, -0.08], bevel: 0.06 });
+    p.block("dark", [0.66, 0.18, 0.35], { at: [0, -0.31, 0.8], taper: [1, 0.3], shift: [0, -0.1], bevel: 0.03 });
+    p.block("dark", [0.5, 0.22, 0.3], { at: [0, -0.29, -0.5], taper: [0.9, 0.6], bevel: 0.04 });
+  },
+
+  torso(p, c) {
+    const d = c.dims;
+    p.block("dark", [1.6, 0.7, 1.3], { at: [0, -0.85, 0], bevel: 0.1 });
+    const chest = { at: [0, 0.2, -0.05] as V3, taper: [1.25, 1.15] as [number, number], bevel: 0.2 };
+    p.block("body", [2.3, 1.6, 1.9], chest);
+    p.band("accent", [2.3, 1.6, 1.9], chest, 0.1, 0.26, 0.03);
+    // head, sunk into the chest front
+    p.block("body", [1.0, 0.7, 0.95], { at: [0, 1.0, 0.65], taper: [0.85, 0.8], bevel: 0.1 });
+    p.block("glass", [0.75, 0.15, 0.08], { at: [0, 1.08, 1.08], rot: [-0.14, 0, 0] });
+    // backpack with vents
+    p.block("dark", [1.6, 1.2, 0.6], { at: [0, 0.25, -1.2], taper: [0.9, 0.85], bevel: 0.1 });
+    p.rod("metal", 0.14, [0.45, 0.5, -1.35], [0.45, 1.25, -1.4], { mirror: true });
+    // shoulders: joint and pauldron stay with the torso, the arm below pitches
+    p.rod("dark", 0.3, [1.3, 0.45, -0.1], [d.armX - 0.3, 0.45, -0.1], { sides: 8, mirror: true });
+    const pauldron = { at: [d.armX, 0.95, -0.1] as V3, taper: [0.75, 0.85] as [number, number], bevel: 0.12, mirror: true };
+    p.block("body", [1.3, 0.55, 1.5], pauldron);
+    p.band("accent", [1.3, 0.55, 1.5], { ...pauldron }, 0, 0.4, 0.03);
+    pylons(p, c, 1.0, 0.24);
+  },
+
+  arm(p, c, m) {
+    const [ay, az] = armCentre(c, m);
+    p.block("dark", [0.5, 0.8, 0.55], { at: [0, ay + 0.9, az], bevel: 0.08 });
+    const fore = { at: [0, ay + 0.1, az + 0.2] as V3, taper: [0.85, 0.9] as [number, number], bevel: 0.12 };
+    p.block("body", [0.95, 0.85, 1.5], fore);
+    p.band("accent", [0.95, 0.85, 1.5], fore, 0.5, 0.75, 0.03);
+    p.block("dark", [0.55, 0.22, 1.0], { at: [0, ay - 0.35, az + 0.5], bevel: 0.05 });
+    p.rod("dark", 0.25, [-0.35, ay + 0.2, az - 0.6], [0.35, ay + 0.2, az - 0.6], { sides: 8 });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// GOLIATH: heavy fortress. Squat and wide, thick legs, sloped glacis, chest turret, exhaust stacks.
+// ---------------------------------------------------------------------------
+const goliath: MechSpec = {
+  leg: { knee: 1, thigh: -0.25, shin: 0.5, ratio: 0.9, ankle: 0.5 },
+
+  hips(p, c) {
+    const x = c.dims.legX;
+    p.block("dark", [x * 2 - 0.4, 0.8, 1.3], { at: [0, 0, 0], bevel: 0.15 });
+    p.block("body", [0.25, 1.0, 1.2], { at: [x + 0.62, -0.3, 0], rot: [0, 0, -0.12], taper: [1, 0.85], bevel: 0.05, mirror: true });
+  },
+
+  thigh(p, len) {
+    p.rod("dark", 0.4, [-0.5, 0, 0], [0.5, 0, 0], { sides: 8 });
+    p.block("body", [0.75, len, 0.85], { at: [0, -len / 2, 0], taper: [1.25, 1.2], bevel: 0.12 });
+    p.rod("metal", 0.1, [0.46, -0.3, 0.1], [0.42, -len + 0.3, 0.1]);
+  },
+
+  shin(p, len) {
+    p.rod("dark", 0.32, [-0.45, 0, 0], [0.45, 0, 0], { sides: 8 });
+    p.block("accent", [0.75, 0.6, 0.3], { at: [0, -0.1, 0.45], taper: 0.75, bevel: 0.08 });
+    p.block("body", [0.8, len, 0.8], { at: [0, -len / 2, 0], taper: [1.2, 1.25], bevel: 0.12 });
+    p.block("dark", [0.7, len * 0.5, 0.2], { at: [0, -len * 0.55, 0.43], bevel: 0.05 });
+    p.rod("dark", 0.26, [-0.36, -len, 0], [0.36, -len, 0], { sides: 8 });
+  },
+
+  foot(p) {
+    p.block("dark", [0.7, 0.4, 0.7], { at: [0, -0.18, 0], bevel: 0.08 });
+    p.block("body", [1.3, 0.35, 1.9], { at: [0, -0.325, 0.2], taper: [0.85, 0.75], bevel: 0.1 });
+    p.block("dark", [0.5, 0.25, 0.4], { at: [0.33, -0.375, 1.25], taper: [1, 0.5], shift: [0, -0.1], bevel: 0.04, mirror: true });
+    p.block("dark", [0.8, 0.3, 0.4], { at: [0, -0.35, -0.85], taper: [0.9, 0.6], bevel: 0.05 });
+  },
+
+  torso(p, c) {
+    const d = c.dims;
+    p.block("dark", [2.6, 0.9, 2.2], { at: [0, -1.0, -0.1], bevel: 0.15 });
+    const hull = { at: [0, 0.35, -0.4] as V3, taper: [1.12, 1.05] as [number, number], bevel: 0.25 };
+    p.block("body", [3.8, 2.1, 2.6], hull);
+    p.band("accent", [3.8, 2.1, 2.6], hull, 0.08, 0.22, 0.04);
+    // sloped glacis with the visor slit near its top, and the chest turret socket
+    const glacis: V3 = [3.4, 2.0, 1.0];
+    p.block("body", glacis, { at: [0, -0.05, 1.1], taper: [0.92, 0.3], shift: [0, -0.35], bevel: 0.1 });
+    p.panel("glass", slopeQuad(glacis, [0, -0.05, 1.1], 0.92, 0.3, -0.35, 0.68, 0.86, 0.5), 0.06);
+    p.block("dark", [2.2, 0.18, 0.5], { at: [0, 1.0, 1.0], bevel: 0.04 });
+    p.rod("dark", 0.36, [0, -0.2, 1.2], [0, -0.2, 1.72], { sides: 8 });
+    // back: radiator and exhaust stacks
+    p.block("dark", [2.4, 1.4, 0.4], { at: [0, 0.2, -1.8], taper: [0.9, 0.85], bevel: 0.08 });
+    p.rod("metal", 0.22, [0.8, 0.4, -1.85], [0.8, 1.9, -1.95], { mirror: true });
+    p.rod("dark", 0.27, [0.8, 1.7, -1.94], [0.8, 1.95, -1.96], { mirror: true });
+    // shoulders
+    p.rod("dark", 0.45, [1.9, 0.3, 0], [d.armX - 0.4, 0.3, 0], { sides: 8, mirror: true });
+    pylons(p, c, 1.3, 0.32);
+  },
+
+  arm(p, c, m) {
+    const [ay, az] = armCentre(c, m);
+    const armour = { at: [0, ay + 0.35, az + 0.05] as V3, taper: [0.85, 0.9] as [number, number], bevel: 0.2 };
+    p.block("body", [1.5, 1.4, 2.2], armour);
+    p.band("accent", [1.5, 1.4, 2.2], armour, 0.5, 0.72, 0.04);
+    p.block("dark", [1.0, 0.3, 1.2], { at: [0, ay + 1.15, az], bevel: 0.06 });
+    p.block("dark", [0.8, 0.3, 1.6], { at: [0, ay - 0.25, az + 0.5], bevel: 0.06 });
+    p.rod("dark", 0.3, [-0.45, ay + 0.2, az - 1.1], [0.45, ay + 0.2, az - 1.1], { sides: 8 });
+  },
+};
+
+/**
+ * Quad on the sloped front face of a tapered block, for visors.
+ * `f0..f1`: bottom..top fraction of the face, `wk`: width fraction.
+ */
+function slopeQuad(size: V3, at: V3, tx: number, tz: number, sz: number, f0: number, f1: number, wk: number): [V3, V3, V3, V3] {
+  const [w, h, d] = [size[0] / 2, size[1] / 2, size[2] / 2];
+  const pt = (f: number, s: number): V3 => {
+    const x = w * (1 + (tx - 1) * f) * wk * s;
+    const z = d * (1 + (tz - 1) * f) + sz * f;
+    return [at[0] + x, at[1] - h + 2 * h * f, at[2] + z];
+  };
+  return [pt(f0, 1), pt(f0, -1), pt(f1, -1), pt(f1, 1)];
+}
+
+export const MECH_MODELS: Record<string, MechSpec> = { wisp, bastion, goliath };

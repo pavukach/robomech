@@ -1,4 +1,4 @@
-import { CHASSIS, COMPONENTS, type ChassisDef } from "../content/mechs";
+import { CHASSIS, HP_PARTS, type ChassisDef } from "../content/mechs";
 import { MIN_FALLOFF, burstDps, refillTime, shotDamage, sustainedDps, WEAPONS, type WeaponDef } from "../content/weapons";
 import type { CarouselItem, StatDef } from "./Carousel";
 
@@ -51,7 +51,7 @@ export function weaponItem(w: WeaponDef): CarouselItem<string> {
   };
 }
 
-const armour = (c: ChassisDef) => COMPONENTS.reduce((s, k) => s + c.hp[k], 0);
+const armour = (c: ChassisDef) => HP_PARTS.reduce((s, k) => s + c.hp[k], 0);
 const cmax = (f: (c: ChassisDef) => number) => Math.max(...CHASSIS.map(f));
 
 export const CHASSIS_STATS: StatDef[] = [
@@ -59,7 +59,6 @@ export const CHASSIS_STATS: StatDef[] = [
   { key: "turn", label: "Leg turn °/s", max: cmax((c) => (c.legTurnRate * 180) / Math.PI), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "torsoTurn", label: "Torso turn °/s", max: cmax((c) => (c.torsoTurnRate * 180) / Math.PI), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "torso", label: "Torso", max: cmax((c) => c.hp.torso), better: "high" },
-  { key: "arms", label: "Arms", max: cmax((c) => c.hp.larm), better: "high" },
   { key: "legs", label: "Legs", max: cmax((c) => c.hp.legs), better: "high" },
   { key: "armour", label: "Armour", max: cmax(armour), better: "high" },
   { key: "mounts", label: "Hardpoints", max: cmax((c) => c.mounts.length), better: "high" },
@@ -76,7 +75,6 @@ export function chassisItem(c: ChassisDef): CarouselItem<string> {
       turn: (c.legTurnRate * 180) / Math.PI,
       torsoTurn: (c.torsoTurnRate * 180) / Math.PI,
       torso: c.hp.torso,
-      arms: c.hp.larm,
       legs: c.hp.legs,
       armour: armour(c),
       mounts: c.mounts.length,

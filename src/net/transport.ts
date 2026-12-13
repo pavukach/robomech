@@ -52,6 +52,14 @@ export interface Directory {
 const KEY = (import.meta.env.VITE_METERED_KEY as string | undefined)?.trim() ?? "";
 const forceLocal = new URLSearchParams(location.search).get("net") === "local";
 
+/** A rejected handshake only surfaces as an opaque "closeCode=1006"; point at the likely cause. */
+function keyHint<T>(p: Promise<T>): Promise<T> {
+  return p.catch((e: unknown) => {
+    if (/^pk_live_\S+$/.test(KEY)) throw e;
+    throw new Error("VITE_METERED_KEY must be a publishable key starting with pk_live_ (Metered dashboard → Realtime Messaging → API Keys)");
+  });
+}
+
 export function netMode(): "metered" | "local" {
   return KEY && !forceLocal ? "metered" : "local";
 }
@@ -68,6 +76,8 @@ const AD_MIN_GAP = 3000;
 const AD_HEARTBEAT = 60000;
 const AD_QUERY_DELAY = 1000;
 const AD_TTL = 150000;
+/** how long after joining an apparently empty room we wait for a host before concluding there is none */
+const EMPTY_ROOM_MS = 800;
 
 export function createHostTransport(): HostTransport {
   return netMode() === "metered" ? new MeteredHost() : new LocalHost();
@@ -130,7 +140,7 @@ class MeteredHost implements HostTransport {
         onConflict?.();
       }
     });
-    await peer.join(roomChannel(code));
+    await keyHint(peer.join(roomChannel(code)));
   }
 
   close() {
@@ -188,7 +198,7 @@ class MeteredClient implements ClientTransport {
     peer.on("error", () => link.fireClose());
 
     try {
-      await peer.join(roomChannel(code));
+      await keyHint(peer.join(roomChannel(code)));
       // The host announces itself to every joiner, so asking is only a fallback (each ask is a billed message).
       const noHost = new Promise<never>((_, reject) => {
         const started = performance.now();
@@ -196,12 +206,13 @@ class MeteredClient implements ClientTransport {
         this.timer = window.setInterval(() => {
           if (hostId) return;
           const t = performance.now() - started;
-          if (opts.discoverMs !== undefined && t > opts.discoverMs) reject(new NoHostError());
+          // the roster arrives right after the subscribe ack: an empty one this long after means nobody is there
+          if (opts.discoverMs !== undefined && (t > opts.discoverMs || (remotes.size === 0 && t > EMPTY_ROOM_MS))) reject(new NoHostError());
           else if (t > 1500 && t - lastAsk > 2500) {
             lastAsk = t;
             peer.send({ t: "whohost" }).catch(() => {});
           }
-        }, 250);
+        }, 100);
       });
       await withTimeout(Promise.race([link.ready, noHost]), opts.timeoutMs ?? 20000, "Room not found or host unreachable");
     } catch (e) {
@@ -230,10 +241,11 @@ class MeteredDirectory implements Directory {
     const client = new SignallingClient({ apiKey: KEY });
     this.client = client;
     client.on("message", ({ data }: { data: unknown }) => handleLobbyMsg(data, this.ads, this.pub, onList));
-    await client.connect();
+    await keyHint(client.connect());
     await client.subscribe(LOBBY);
     await client.publish(LOBBY, { t: "query" }).catch(() => {});
     this.timers.push(window.setInterval(() => onList(pruneAds(this.ads)), 5000));
+    this.pub.flush(); // an advert set while we were still connecting
   }
 
   advertise(ad: RoomAdvert | null) {
@@ -436,6 +448,7 @@ class LocalDirectory implements Directory {
     bc.onmessage = (e) => handleLobbyMsg(e.data, this.ads, this.pub, onList);
     bc.postMessage({ t: "query" });
     this.timers.push(window.setInterval(() => onList(pruneAds(this.ads)), 5000));
+    this.pub.flush();
   }
 
   advertise(ad: RoomAdvert | null) {
@@ -476,6 +489,11 @@ class AdPublisher {
     this.ad = ad;
     if (!this.heartbeat) this.heartbeat = window.setInterval(() => this.request(0, true), AD_HEARTBEAT);
     if (JSON.stringify(ad) !== this.lastKey) this.request(0, false);
+  }
+
+  /** (re)send the current advert, e.g. one set before the connection was up */
+  flush() {
+    if (this.ad) this.request(0, true);
   }
 
   /** a lobby browser just opened: reply once for everyone who asked within AD_QUERY_DELAY */

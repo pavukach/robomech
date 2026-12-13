@@ -2,10 +2,12 @@ import * as THREE from "three";
 import type { App, Scene } from "../core/app";
 import { h, toast } from "../core/dom";
 import { session } from "../core/session";
+import { saveSettings, settings } from "../core/settings";
+import { GAME } from "../content/data";
 import { buildMap, type MapDef } from "../content/maps";
-import { chassis, PITCH_MAX, PITCH_MIN, type ChassisDef, type Component, type V3 } from "../content/mechs";
+import { chassis, PITCH_MAX, PITCH_MIN, type ChassisDef, type HpPart, type V3 } from "../content/mechs";
 import { weaponOrNull } from "../content/weapons";
-import type { HostMsg, InputCmd, MatchInit, PlayerInfo, ScoreEntry, Snapshot } from "../net/protocol";
+import { F_GROUPS, F_JUMP, F_RELOAD, groupBit, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type Snapshot } from "../net/protocol";
 import type { RoomClient } from "../net/RoomClient";
 import { quantizeCmd } from "../net/codec";
 import { createKCC, createMechCollider, createWorld, GROUPS_DEBRIS, mechCapsule, Q_STATIC, Q_STATIC_MECH, RAPIER, removeChunk, type PhysWorld } from "../sim/physics";
@@ -28,7 +30,9 @@ const MAX_DEBRIS = 160;
 
 interface MechStatus {
   alive: boolean;
-  hp: Record<Component, number>;
+  hp: Record<HpPart, number>;
+  /** bitmask of offline weapons (bit = mount index) */
+  off: number;
   respawn: number;
 }
 
@@ -74,6 +78,8 @@ export class GameScene implements Scene {
   private myInfo!: PlayerInfo;
   private myChassis!: ChassisDef;
   private myModel!: MechModel;
+  /** fire groups switched on (bit g - 1); every group starts on */
+  private groupsOn = F_GROUPS;
   private mover!: Mover;
   private st: MoveState = { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0 };
   private prevSt: MoveState = { ...this.st };
@@ -141,6 +147,11 @@ export class GameScene implements Scene {
       if (code === "Tab") {
         this.boardOpen = down;
         this.refreshBoard();
+      }
+      const n = /^(?:Digit|Numpad)(\d)$/.exec(code);
+      if (down && n && this.input.locked && +n[1] >= 1 && +n[1] <= GAME.fireGroups) {
+        this.groupsOn ^= groupBit(+n[1]);
+        this.hud.setGroups(this.groupsOn);
       }
     };
 
@@ -231,6 +242,7 @@ export class GameScene implements Scene {
       this.myChassis,
       p.loadout.weapons.map((id) => weaponOrNull(id)?.name ?? null),
     );
+    this.hud.setGroups(this.groupsOn);
   }
 
   // --------------------------------------------------------------- messages
@@ -302,12 +314,12 @@ export class GameScene implements Scene {
     this.timeLeft = s.time;
 
     for (const m of s.m) {
-      const [id, , , , , , , alive, hpT, hpL, hpR, hpLg, respawn] = m;
+      const [id, , , , , , , alive, hpT, hpLg, off, respawn] = m;
       const prev = this.status.get(id);
-      const st: MechStatus = { alive: !!alive, hp: { torso: hpT, larm: hpL, rarm: hpR, legs: hpLg }, respawn };
+      const st: MechStatus = { alive: !!alive, hp: { torso: hpT, legs: hpLg }, off, respawn };
       this.status.set(id, st);
       if (id === this.me && prev && prev.alive && st.alive) {
-        if (hpT < prev.hp.torso || hpL < prev.hp.larm || hpR < prev.hp.rarm || hpLg < prev.hp.legs) this.hud.damaged();
+        if (hpT < prev.hp.torso || hpLg < prev.hp.legs) this.hud.damaged();
       }
     }
     // other players' shots
@@ -349,6 +361,7 @@ export class GameScene implements Scene {
       if (!w.length || !ws) return;
       const hpBefore = ws.hp;
       ws.load(w);
+      if (ws.hp < hpBefore) this.hud.damaged(); // arms have no HP: weapon wear is the damage feedback
       if (hpBefore > 0 && ws.hp <= 0) this.hud.message(`${this.myChassis.mounts[i].name.toUpperCase()} WEAPON OFFLINE`, 2000);
     });
     this.pending = this.pending.filter((c) => c.s > s.a);
@@ -438,14 +451,10 @@ export class GameScene implements Scene {
 
   private simulate(cmd: InputCmd, withFx: boolean) {
     const hp = this.status.get(this.me)?.hp;
-    stepMove(this.mover, this.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & 8) !== 0 }, !!hp && hp.legs <= 0, DT);
+    stepMove(this.mover, this.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0 }, !!hp && hp.legs <= 0, DT);
     const pose: Pose = { x: this.st.x, y: this.st.y, z: this.st.z, legYaw: this.st.legYaw, torsoYaw: this.st.torsoYaw, pitch: cmd.p };
-    const disabled = (i: number) => {
-      const comp = this.myChassis.mounts[i].comp;
-      return !!hp && comp !== "torso" && hp[comp] <= 0;
-    };
     this.shots.length = 0;
-    stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, disabled, pose, cmd, this.me, DT, withFx ? this.shots : null);
+    stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, pose, cmd, this.me, DT, withFx ? this.shots : null);
     if (!withFx) return;
     for (const s of this.shots) {
       if (s.def.kind === "hitscan") {
@@ -475,8 +484,11 @@ export class GameScene implements Scene {
 
   private fixedTick() {
     const ax = this.input.axis();
-    const fire = this.input.locked && !this.ended ? this.input.buttons : 0;
-    const jump = this.input.consumeJump() ? 8 : 0;
+    const btn = this.input.locked && !this.ended ? this.input.buttons : 0;
+    // one button fires the toggled groups, the other fires all of them (swappable in settings)
+    const [toggledBtn, allBtn] = settings.swapFire ? [2, 1] : [1, 2];
+    const fire = ((btn & toggledBtn ? this.groupsOn : 0) | (btn & allBtn ? F_GROUPS : 0)) & F_GROUPS;
+    const jump = this.input.consumeJump() ? F_JUMP : 0;
     const reload = this.input.consumeReload();
     // quantized exactly like the wire, so prediction matches what the host simulates
     const cmd: InputCmd = quantizeCmd({
@@ -485,7 +497,7 @@ export class GameScene implements Scene {
       mz: ax.mz,
       y: wrapAngle(this.camYaw),
       p: Math.max(PITCH_MIN, Math.min(PITCH_MAX, this.camPitch)),
-      f: fire | (reload ? 4 : 0) | jump,
+      f: fire | (reload ? F_RELOAD : 0) | jump,
       a: [this.aim[0], this.aim[1], this.aim[2]],
       rt: this.renderTick(),
     });
@@ -579,7 +591,7 @@ export class GameScene implements Scene {
       r.speed += (Math.min(40, sp) - r.speed) * Math.min(1, dt * 10);
       const air = dt > 0 && Math.abs(pose.y - r.lastPos.y) / dt > 1.5;
       r.lastPos.set(pose.x, pose.y, pose.z);
-      r.model.setState(alive, st?.hp ?? r.chassis.hp);
+      r.model.setState(alive, st?.off ?? 0);
       r.model.update(pose, alive ? r.speed : 0, dt, alive && air);
       const cap = mechCapsule(r.chassis);
       r.collider.setEnabled(alive);
@@ -601,7 +613,6 @@ export class GameScene implements Scene {
   }
 
   private updateSelf(dt: number, alpha: number) {
-    const st = this.status.get(this.me);
     this.visualOffset.multiplyScalar(Math.exp(-dt * 12));
     const x = this.prevSt.x + (this.st.x - this.prevSt.x) * alpha + this.visualOffset.x;
     const y = this.prevSt.y + (this.st.y - this.prevSt.y) * alpha + this.visualOffset.y;
@@ -614,7 +625,7 @@ export class GameScene implements Scene {
     this.mySpeed += (Math.min(40, sp) - this.mySpeed) * Math.min(1, dt * 10);
     this.myLastRender.set(x, y, z);
     const pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, this.camPitch));
-    this.myModel.setState(this.alive, st?.hp ?? this.myChassis.hp);
+    this.myModel.setState(this.alive, this.weapons.reduce((mask, w, i) => (w && w.hp <= 0 ? mask | (1 << i) : mask), 0));
     this.mover.collider.setEnabled(this.alive);
     this.myModel.update({ x, y, z, legYaw, torsoYaw: this.alive ? this.torsoRender : legYaw, pitch }, this.alive ? this.mySpeed : 0, dt, this.alive && !this.st.grounded && this.st.vy > -8);
     this.sun.position.set(x + 60, y + 120, z + 40);
@@ -700,7 +711,7 @@ export class GameScene implements Scene {
     this.hud.range(this.aimDist, this.aimTarget);
     const ab = this.myChassis.ability;
     if (ab) this.hud.ability(ab.name, this.alive ? 1 - this.st.jumpCd / ab.cooldown : 0, this.alive && this.st.grounded && this.st.jumpCd <= 0);
-    this.hud.updateHp(this.myChassis, st?.hp ?? this.myChassis.hp);
+    this.hud.updateDoll(this.myChassis, st?.hp ?? this.myChassis.hp, this.weapons);
     this.hud.updateLegs(wrapAngle(this.st.legYaw - this.torsoRender), wrapAngle(this.camYaw - this.torsoRender));
     if (st && !st.alive && !this.ended) this.hud.center(`DESTROYED — redeploying in ${st.respawn}`);
     else this.hud.center(null);
@@ -753,13 +764,16 @@ export class GameScene implements Scene {
 
   private showMenu(deploy = false) {
     const sens = h("input", { type: "range", min: "0.2", max: "3", step: "0.05" }) as HTMLInputElement;
-    import("../core/settings").then(({ settings, saveSettings }) => {
-      sens.value = String(settings.sensitivity);
-      sens.oninput = () => {
-        settings.sensitivity = Number(sens.value);
-        saveSettings();
-      };
-    });
+    sens.value = String(settings.sensitivity);
+    sens.oninput = () => {
+      settings.sensitivity = Number(sens.value);
+      saveSettings();
+    };
+    const swap = h("input", { type: "checkbox", checked: settings.swapFire }) as HTMLInputElement;
+    swap.onchange = () => {
+      settings.swapFire = swap.checked;
+      saveSettings();
+    };
     this.hud.overlay(
       h(
         "div",
@@ -767,13 +781,15 @@ export class GameScene implements Scene {
         h("div", { class: "label" }, "Menu"),
         h("button", { class: "btn primary big", onclick: () => this.input.lock() }, deploy ? "Deploy" : "Resume"),
         h("label", { class: "field" }, h("span", { class: "label" }, "Sensitivity"), sens),
+        h("label", { class: "field" }, h("span", { class: "label" }, "Swap fire buttons"), swap),
         h(
           "div",
           { class: "keys" },
           ...[
             ["WASD", "Move"],
             ["Mouse", "Aim"],
-            ["LMB / RMB", "Fire groups"],
+            ["LMB / RMB", settings.swapFire ? "Fire all / toggled" : "Fire toggled / all"],
+            ["1–5", "Toggle group"],
             ["R", "Reload"],
             ...(this.myChassis?.ability ? [["Space", this.myChassis.ability.name]] : []),
             ["Tab", "Scores"],
@@ -848,6 +864,6 @@ function esc(s: string) {
 }
 
 function partName(c: string) {
-  return ({ larm: "LEFT ARM", rarm: "RIGHT ARM", legs: "LEGS", torso: "TORSO" } as Record<string, string>)[c] ?? c;
+  return ({ legs: "LEGS", torso: "TORSO" } as Record<string, string>)[c] ?? c;
 }
 

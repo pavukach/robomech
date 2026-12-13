@@ -1,52 +1,30 @@
 # Combat
 
-Code: `src/sim/` (shared by the host and the predicting client), `src/scenes/GameScene.ts` (HUD aim). **This is the spec; code must match** (see `AGENTS.md`).
+Code: `src/sim/` (shared by host and predicting client), `src/scenes/GameScene.ts` (aim HUD).
 
-## Damage model
+## Damage
 
-- The **host** is authoritative. Every hit is resolved on the host against the target's four hitboxes: torso, left arm, right arm, legs.
-- Damage is tracked per component. A hit on a destroyed arm or leg goes to the torso instead.
-- Friendly fire is off in Team Deathmatch. Self-damage is off.
-- **Lag compensation:** hitscan, projectiles and splash all test targets at the pose the shooter saw (their render tick), capped at 0.6 s. See [netcode.md](netcode.md#lag-compensation).
-
-## Weapon durability
-
-Every weapon has its own HP (`hp` in [weapons.md](weapons.md)), separate from the component HP.
-
-- A hit on a component also deals **40 %** of its damage (`WEAPON_WEAR` in `HostSim.ts`) to **one weapon**: the one mounted on that component and nearest to the impact point.
-  - An arm usually has a single weapon. A torso can have up to three (Goliath shoulders and chest), so shoulder weapons are the exposed ones.
-  - The component still takes the full damage as well. Wear is extra.
-- At 0 HP the weapon goes **offline** (HUD: `OFFLINE`, greyed) until the mech respawns. The rest of the mech keeps fighting.
-- Weapon HP is part of the pilot's own snapshot state, so prediction knows a weapon is offline. The HUD shows `WEAPON OFFLINE` when it happens.
-- Respawn restores full weapon HP, ammo and component HP.
-
-Typical numbers: a Wisp shoulder Cooker-PL (320 HP) is offline after 800 damage on the Wisp's torso (1300 HP).
+- The **host** is authoritative. Every hit is resolved against the target's four hit zones: torso, left arm, right arm, legs.
+- **The whole hit goes to the part that was hit, and nothing else.**
+  - Torso → torso HP. Legs → legs HP (once the legs are destroyed, leg hits go to the torso).
+  - Arm → the **durability of the weapon on that arm**; arms have no HP of their own. If that weapon is already offline, the hit goes to the torso.
+- Weapons mounted on the torso (shoulders, chest) have no hit zone, so they are not damaged by hits.
+- A weapon at zero durability goes offline until respawn (HUD: `OFFLINE`).
+- Friendly fire is off in team deathmatch; self-damage is off.
+- **Lag compensation:** hitscan, projectiles and splash test targets where the shooter saw them, capped. See [netcode.md](netcode.md#lag-compensation).
 
 ## Aiming
 
-The torso trails the camera, so there are **two** points to read:
+The torso trails the camera, so the HUD shows two marks:
 
-- **Dot** (amber, fixed at the screen centre): where the **camera** looks. Mouse input moves the camera instantly.
-- **Cross** (grey, red over an enemy, blue over a friend): where the **weapons** point. It sits on the dot when the torso has caught up and moves away from it while the torso turns. It is clamped to the screen edge (and flips when the target direction is behind the camera).
-- The **range finder** under the cross reads the distance from the torso to what the cross is over.
-- The legs compass shows the same dot: the camera heading relative to the torso.
+- **Dot** (fixed, screen centre): where the camera looks.
+- **Cross** (red over an enemy, blue over a friend): where the weapons point. It leaves the dot while the torso turns and is clamped to the screen edge.
+- The **range finder** under the cross reads the distance to what it is over.
 
-### How shots are aimed
-
-Each weapon fires along the torso's forward direction. Normally it is pulled toward the camera's aim point so shots land on the crosshair despite the arm offsets (the old behaviour). That pull **fades out as the torso lags**:
-
-| camera − torso yaw | convergence |
-|---|---|
-| ≤ 3° | full (shots go to the aim point) |
-| 3° – 10° | linearly less |
-| ≥ 10° | none: shots go straight along the torso |
-
-Convergence is also skipped when the aim point is under 4 m away or behind the weapon. The same function (`weaponAim` in `src/sim/shots.ts`) drives the host, the prediction and the cross.
-
-Turn rates: [mechs.md](mechs.md#turning).
+Each weapon fires along the torso's forward direction, pulled toward the camera's aim point so shots land on the crosshair despite arm offsets. That pull **fades out as the torso lags**: full when nearly aligned, none when far off. It is also skipped when the aim point is very close or behind the weapon. One function (`weaponAim`) drives the host, the prediction and the cross, so the cross never lies.
 
 ## Match flow
 
-- Respawn after 5 s at the spawn point furthest from living enemies.
-- Free-for-all and Team Deathmatch, with a score limit and a time limit. A match ends when either limit is reached.
-- **Practice** is an offline match against simple bots. Bots turn the camera toward their target and fire once their torso has caught up.
+- Respawn after a short delay at the spawn furthest from living enemies.
+- A match ends at the score limit or the time limit.
+- **Practice** bots turn their camera toward a target and fire once their torso has caught up.

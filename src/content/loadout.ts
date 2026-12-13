@@ -1,3 +1,4 @@
+import { GAME } from "./data";
 import { CHASSIS, chassis } from "./mechs";
 import { weaponOrNull, weaponsForClass } from "./weapons";
 
@@ -5,8 +6,8 @@ export interface Loadout {
   chassis: string;
   /** weapon id per mount (same order as chassis.mounts); null = empty */
   weapons: (string | null)[];
-  /** fire group per mount */
-  groups: (1 | 2)[];
+  /** fire group per mount, 1..GAME.fireGroups */
+  groups: number[];
 }
 
 export function defaultLoadout(chassisId: string): Loadout {
@@ -30,7 +31,7 @@ export function sanitizeLoadout(raw: unknown): Loadout {
   });
   const groups = c.mounts.map((m, i) => {
     const g = Array.isArray(r.groups) ? r.groups[i] : undefined;
-    return g === 1 || g === 2 ? g : m.group;
+    return Number.isInteger(g) && g! >= 1 && g! <= GAME.fireGroups ? g! : m.group;
   });
   return { chassis: c.id, weapons, groups };
 }

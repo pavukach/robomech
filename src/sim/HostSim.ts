@@ -1,22 +1,21 @@
+import { GAME } from "../content/data";
 import { buildMap, type MapDef } from "../content/maps";
-import { chassis, PITCH_MAX, PITCH_MIN, type ChassisDef, type Component, type V3 } from "../content/mechs";
+import { chassis, PITCH_MAX, PITCH_MIN, type ChassisDef, type Component, type HpPart, type V3 } from "../content/mechs";
 import { falloff, weaponOrNull } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
-import type { Fx, GameMode, HostMsg, InputCmd, MatchInit, PlayerInfo, ScoreEntry, SnapMech, Snapshot } from "../net/protocol";
+import { F_JUMP, type Fx, type GameMode, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type SnapMech, type Snapshot } from "../net/protocol";
 import { createKCC, createMechCollider, createWorld, Q_STATIC, RAPIER, removeChunk, type PhysWorld } from "./physics";
 import { stepMove, type MoveState, type Mover } from "./movement";
-import { DT, hitBoxes, lerpPose, normalize, pointBoxDist, rayBox, yawRotate, type HitBox, type Pose } from "./kinematics";
+import { DT, hitBoxes, lerpPose, normalize, pointBoxDist, rayBox, type HitBox, type Pose } from "./kinematics";
 import { WeaponState } from "./weaponState";
 import { stepWeapons, type Shot } from "./shots";
 import { Bot } from "./Bot";
 
 /** max lag compensation in ticks (600 ms): client interp delay (≤ 20 ticks) + upstream latency */
-const REWIND_MAX = 36;
+const REWIND_MAX = GAME.rewindMaxTicks;
 const HISTORY = REWIND_MAX + 4;
-const RESPAWN_TIME = 5;
+const RESPAWN_TIME = GAME.respawnTime;
 const MAX_INPUT_CREDIT = 12;
-/** share of a hit on a component that also wears down the weapon mounted nearest the impact */
-const WEAPON_WEAR = 0.4;
 
 interface SimMech {
   info: PlayerInfo;
@@ -25,7 +24,7 @@ interface SimMech {
   mover: Mover;
   st: MoveState;
   pitch: number;
-  hp: Record<Component, number>;
+  hp: Record<HpPart, number>;
   alive: boolean;
   respawn: number;
   weapons: (WeaponState | null)[];
@@ -235,14 +234,10 @@ export class HostSim {
     m.lastSeq = cmd.s;
     if (!m.alive) return;
     const legsBroken = m.hp.legs <= 0;
-    stepMove(m.mover, m.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & 8) !== 0 }, legsBroken, DT);
+    stepMove(m.mover, m.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0 }, legsBroken, DT);
     m.pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, Number(cmd.p) || 0));
     this.shots.length = 0;
-    const disabled = (i: number) => {
-      const comp = m.chassis.mounts[i].comp;
-      return comp !== "torso" && m.hp[comp] <= 0;
-    };
-    stepWeapons(m.chassis, m.loadout, m.weapons, disabled, this.pose(m), cmd, m.info.id, DT, this.shots);
+    stepWeapons(m.chassis, m.loadout, m.weapons, this.pose(m), cmd, m.info.id, DT, this.shots);
     for (const s of this.shots) {
       if (s.def.kind === "hitscan") {
         const end = this.hitscan(m, s, cmd.rt);
@@ -287,7 +282,7 @@ export class HostSim {
       }
     }
     const dmg = s.def.damage * falloff(s.def, best);
-    if (target) this.damage(target, comp, dmg, shooter, s.def.id, add(s.origin, s.dir, best));
+    if (target) this.damage(target, comp, dmg, shooter, s.def.id);
     else if (hit) {
       const cid = this.phys.chunkByHandle.get(hit.collider.handle);
       if (cid !== undefined) {
@@ -325,7 +320,7 @@ export class HostSim {
         const at = add(p.pos, dir, best);
         const owner = this.mechs.get(p.owner) ?? null;
         const mul = falloff(p.def, p.travelled + best);
-        if (target) this.damage(target, comp, p.def.damage * mul, owner, p.def.id, at);
+        if (target) this.damage(target, comp, p.def.damage * mul, owner, p.def.id);
         else if (hit) {
           const cid = this.phys.chunkByHandle.get(hit.collider.handle);
           if (cid !== undefined) this.damageChunk(cid, p.def.damage * mul * (p.def.structureMul ?? 1), at);
@@ -353,7 +348,7 @@ export class HostSim {
           comp = b.comp;
         }
       }
-      if (bestD < r) this.damage(o, comp, p.def.damage * mul * 0.6 * (1 - bestD / r), owner, p.def.id, at);
+      if (bestD < r) this.damage(o, comp, p.def.damage * mul * 0.6 * (1 - bestD / r), owner, p.def.id);
     }
     const dmg = p.def.damage * mul * (p.def.structureMul ?? 1);
     for (const c of this.map.chunks) {
@@ -365,37 +360,31 @@ export class HostSim {
 
   // ------------------------------------------------------------------- damage
 
-  /** the weapon mounted closest to the impact on `comp` takes a share of the hit */
-  private wearWeapon(t: SimMech, comp: Component, amount: number, at: V3): void {
-    const p = this.pose(t);
-    let best = -1;
-    let bestD = Infinity;
-    t.chassis.mounts.forEach((m, i) => {
-      const w = t.weapons[i];
-      if (m.comp !== comp || !w || w.hp <= 0) return;
-      const o = yawRotate(m.offset, p.torsoYaw);
-      const d = Math.hypot(p.x + o[0] - at[0], p.y + t.chassis.dims.torsoY + o[1] - at[1], p.z + o[2] - at[2]);
-      if (d < bestD) {
-        bestD = d;
-        best = i;
-      }
-    });
-    const w = best >= 0 ? t.weapons[best] : null;
-    if (w) w.hp = Math.max(0, w.hp - amount * WEAPON_WEAR);
-  }
-
-  private damage(t: SimMech, comp: Component, amount: number, attacker: SimMech | null, weaponId: string, at: V3): void {
+  private damage(t: SimMech, zone: Component, amount: number, attacker: SimMech | null, weaponId: string): void {
     if (!t.alive || amount <= 0) return;
     if (attacker === t) return;
     if (attacker && this.cfg.mode === "tdm" && attacker.info.team === t.info.team) return;
-    if (comp !== "torso" && t.hp[comp] <= 0) comp = "torso";
-    this.wearWeapon(t, comp, amount, at);
-    t.hp[comp] = Math.max(0, t.hp[comp] - amount);
-    const killed = comp === "torso" && t.hp.torso <= 0;
-    if (attacker && !attacker.bot) attacker.hm.push([Math.round(amount), killed ? 1 : 0]);
-    if (t.hp[comp] > 0) return;
+    const credit = (killed: boolean) => {
+      if (attacker && !attacker.bot) attacker.hm.push([Math.round(amount), killed ? 1 : 0]);
+    };
+    // the whole hit goes to the component that was hit. An arm has no HP: its weapon is its health.
+    let part: HpPart;
+    if (zone === "larm" || zone === "rarm") {
+      const i = t.chassis.mounts.findIndex((m) => m.comp === zone);
+      const w = i >= 0 ? t.weapons[i] : null;
+      if (w && w.hp > 0) {
+        w.hp = Math.max(0, w.hp - amount);
+        credit(false);
+        return;
+      }
+      part = "torso"; // arm weapon already offline: nothing left to hit, the shot passes to the torso
+    } else part = zone === "legs" && t.hp.legs > 0 ? "legs" : "torso";
+    t.hp[part] = Math.max(0, t.hp[part] - amount);
+    const killed = part === "torso" && t.hp.torso <= 0;
+    credit(killed);
+    if (t.hp[part] > 0) return;
     if (killed) this.kill(t, attacker, weaponId);
-    else this.out.push({ to: null, msg: { t: "part", mech: t.info.id, comp } });
+    else this.out.push({ to: null, msg: { t: "part", mech: t.info.id, comp: part } });
   }
 
   private kill(t: SimMech, attacker: SimMech | null, weaponId: string): void {
@@ -496,9 +485,8 @@ export class HostSim {
         r3(o.pitch),
         o.alive ? 1 : 0,
         Math.ceil(o.hp.torso),
-        Math.ceil(o.hp.larm),
-        Math.ceil(o.hp.rarm),
         Math.ceil(o.hp.legs),
+        o.weapons.reduce((mask, w, i) => (w && w.hp <= 0 ? mask | (1 << i) : mask), 0),
         Math.max(0, Math.ceil(o.respawn)),
       ]);
     }

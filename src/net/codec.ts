@@ -4,7 +4,7 @@
  *
  * snapshot: u8 type | u32 k | i32 a | u16 time | u16 nMech | mech* | u8 hasMe [me] | u16 nFx | fx*
  *   mech:   u16 id | i16 x,y,z (cm) | u16 legYaw,torsoYaw | i16 pitch (1e-4 rad) | u8 alive
- *           | u16 hpT,hpL,hpR,hpLegs | u8 respawn                                    = 24 B
+ *           | u16 hpTorso,hpLegs | u8 offline-weapons mask | u8 respawn            = 21 B
  *   me:     f64 x,y,z,ly,ty,vy,jc | u8 grounded | u8 nW | weapon*
  *           (exact: reconciliation replays inputs from this state, and even float32 rounding
  *            flips character-controller decisions, causing visible corrections)
@@ -142,8 +142,10 @@ function encodeSnapshot(s: Snapshot): ArrayBuffer {
     w.u16(angOut(m[5]));
     w.i16(m[6] * PITCH);
     w.u8(m[7]);
-    for (let i = 8; i < 12; i++) w.u16(m[i]);
-    w.u8(m[12]);
+    w.u16(m[8]);
+    w.u16(m[9]);
+    w.u8(m[10]);
+    w.u8(m[11]);
   }
   const me = s.me;
   w.u8(me ? 1 : 0);
@@ -200,8 +202,7 @@ function decodeSnapshot(r: Reader): Snapshot {
       r.u8(),
       r.u16(),
       r.u16(),
-      r.u16(),
-      r.u16(),
+      r.u8(),
       r.u8(),
     ]);
   }
