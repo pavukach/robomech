@@ -12,7 +12,7 @@ import { Showroom } from "../render/Showroom";
 
 const label = (t: string) => h("div", { class: "label" }, t);
 const field = (k: string, v: Node | string) => h("label", { class: "field" }, h("span", { class: "label" }, k), v);
-const netLamp = () => h("span", { class: `lamp ${netMode() === "metered" ? "on" : "warn"}` }, netMode() === "metered" ? "Net online" : "Net local");
+const netLamp = () => h("span", { class: `lamp ${netMode() === "netlib" ? "on" : "warn"}` }, netMode() === "netlib" ? "Net online" : "Net local");
 const mapName = (id: string) => MAPS.find((m) => m.id === id)?.name ?? id;
 
 export class LobbyScene implements Scene {
@@ -40,25 +40,25 @@ export class LobbyScene implements Scene {
 
   private showBrowser() {
     const list = h("div", { class: "room-list" });
-    // fixed rooms are always listed; adverts only add live occupancy (an empty room has no host and no advert)
+    // fixed rooms are always listed (an empty one has no host and no advert); custom public rooms follow
     const renderList = (ads: RoomAdvert[]) => {
-      const byCode = new Map(ads.map((a) => [a.code, a]));
+      const byFixed = new Map<string, RoomAdvert>();
+      for (const a of ads) if (a.fixed && !byFixed.has(a.fixed)) byFixed.set(a.fixed, a);
+      const row = (name: string, ad: RoomAdvert | undefined, mode: string, map: string, max: number, onJoin: () => void) =>
+        h(
+          "div",
+          { class: "room-item" },
+          h("b", null, name),
+          h("span", null, ad?.host ?? "—"),
+          h("span", null, mode.toUpperCase()),
+          h("span", null, mapName(map)),
+          h("span", { class: "mono" }, ad ? `${ad.players}/${max} ` : "Empty ", ad?.inGame ? h("span", { class: "lamp warn" }, "Live") : null),
+          h("button", { class: "btn primary", disabled: !!ad && ad.players >= max, onclick: onJoin }, ad ? "Join" : "Open"),
+        );
       list.replaceChildren(
         h("div", { class: "room-item head" }, ...["Room", "Host", "Mode", "Map", "Pilots", ""].map((t) => h("span", { class: "label" }, t))),
-        ...PUBLIC_ROOMS.map((r) => {
-          const ad = byCode.get(r.code);
-          const full = !!ad && ad.players >= PUBLIC_MAX_PLAYERS;
-          return h(
-            "div",
-            { class: "room-item" },
-            h("b", null, r.name),
-            h("span", null, ad?.host ?? "—"),
-            h("span", null, r.mode.toUpperCase()),
-            h("span", null, mapName(r.map)),
-            h("span", { class: "mono" }, ad ? `${ad.players}/${PUBLIC_MAX_PLAYERS} ` : "Empty ", ad?.inGame ? h("span", { class: "lamp warn" }, "Live") : null),
-            h("button", { class: "btn primary", disabled: full, onclick: () => this.joinPublic(r) }, ad ? "Join" : "Open"),
-          );
-        }),
+        ...PUBLIC_ROOMS.map((r) => row(r.name, byFixed.get(r.code), r.mode, r.map, PUBLIC_MAX_PLAYERS, () => this.joinPublic(r))),
+        ...ads.filter((a) => !a.fixed).map((a) => row(a.name, a, a.mode, a.map, a.max, () => this.join(a.code))),
       );
     };
     renderList([]);
@@ -76,6 +76,7 @@ export class LobbyScene implements Scene {
     const map = h("select", { class: "input" }, ...MAPS.map((m) => h("option", { value: m.id }, m.name))) as HTMLSelectElement;
     const max = h("select", { class: "input" }, ...[2, 3, 4, 5, 6, 7, 8].map((n) => h("option", { value: String(n) }, String(n)))) as HTMLSelectElement;
     max.value = "8";
+    const listed = h("input", { type: "checkbox" }) as HTMLInputElement;
 
     this.root.replaceChildren(
       h("div", { class: "topbar" }, h("h1", null, "Multiplayer"), netLamp(), h("button", { class: "btn", onclick: () => this.toTitle() }, "Back")),
@@ -95,12 +96,12 @@ export class LobbyScene implements Scene {
           h(
             "div",
             { class: "panel" },
-            label("Private room"),
+            label("New room"),
             field("Name", name),
             field("Mode", mode),
             field("Map", map),
             field("Max pilots", max),
-            h("div", { class: "hint" }, "Not listed. Share the room code."),
+            field("Public", listed),
             h(
               "button",
               {
@@ -111,7 +112,7 @@ export class LobbyScene implements Scene {
                     mode: mode.value === "tdm" ? "tdm" : "ffa",
                     map: map.value,
                     maxPlayers: Number(max.value),
-                    public: false,
+                    public: listed.checked,
                     scoreLimit: mode.value === "tdm" ? 30 : 15,
                     timeLimit: 600,
                   }),
@@ -232,7 +233,7 @@ export class LobbyScene implements Scene {
       );
       const s = room.settings;
       const host = client.isHost ? session.host : null;
-      if (host && room.phase === "lobby" && !s.public) {
+      if (host && room.phase === "lobby" && !s.fixed) {
         const mode = h("select", { class: "input" }, h("option", { value: "ffa" }, "Free-for-all"), h("option", { value: "tdm" }, "Team Deathmatch")) as HTMLSelectElement;
         mode.value = s.mode;
         mode.onchange = () => host.updateSettings({ mode: mode.value as "ffa" | "tdm", scoreLimit: mode.value === "tdm" ? 30 : 15 });
@@ -248,7 +249,7 @@ export class LobbyScene implements Scene {
           field("Map", map),
           field("Score limit", score),
           field("Time min", time),
-          field("Access", `Private · ${s.maxPlayers} max`),
+          field("Access", `${s.public ? "Public" : "Private"} · ${s.maxPlayers} max`),
         );
       } else {
         settingsEl.replaceChildren(

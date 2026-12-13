@@ -126,21 +126,7 @@ export class DcChannel extends Channel {
   }
 
   async stats(): Promise<LinkStats | null> {
-    if (!this.pc) return null;
-    const rep = await this.pc().getStats();
-    let pair: any = null;
-    rep.forEach((s: any) => {
-      if (s.type === "transport" && s.selectedCandidatePairId) pair = rep.get(s.selectedCandidatePairId);
-    });
-    // Firefox has no transport stats; it flags the pair itself
-    if (!pair) rep.forEach((s: any) => s.type === "candidate-pair" && (s.selected || (s.nominated && s.state === "succeeded")) && (pair ??= s));
-    if (!pair) return null;
-    const local: any = rep.get(pair.localCandidateId);
-    const remote: any = rep.get(pair.remoteCandidateId);
-    return {
-      rtt: typeof pair.currentRoundTripTime === "number" ? pair.currentRoundTripTime * 1000 : null,
-      relay: local?.candidateType === "relay" || remote?.candidateType === "relay",
-    };
+    return this.pc ? pcStats(this.pc()) : null;
   }
 
   close(): void {
@@ -152,6 +138,24 @@ export class DcChannel extends Channel {
     }
     this.fireClose();
   }
+}
+
+/** RTT and relay use of the selected ICE candidate pair */
+export async function pcStats(pc: RTCPeerConnection): Promise<LinkStats | null> {
+  const rep = await pc.getStats();
+  let pair: any = null;
+  rep.forEach((s: any) => {
+    if (s.type === "transport" && s.selectedCandidatePairId) pair = rep.get(s.selectedCandidatePairId);
+  });
+  // Firefox has no transport stats; it flags the pair itself
+  if (!pair) rep.forEach((s: any) => s.type === "candidate-pair" && (s.selected || (s.nominated && s.state === "succeeded")) && (pair ??= s));
+  if (!pair) return null;
+  const local: any = rep.get(pair.localCandidateId);
+  const remote: any = rep.get(pair.remoteCandidateId);
+  return {
+    rtt: typeof pair.currentRoundTripTime === "number" ? pair.currentRoundTripTime * 1000 : null,
+    relay: local?.candidateType === "relay" || remote?.candidateType === "relay",
+  };
 }
 
 function send(dc: RTCDataChannel, msg: unknown) {

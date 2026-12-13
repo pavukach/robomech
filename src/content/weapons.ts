@@ -31,8 +31,6 @@ export interface WeaponDef {
   refillDelay?: number; // partial: seconds after last shot before refill starts
   /** partial only: emptying the clip forces the full reloadTime (default true) */
   overheat?: boolean;
-  /** HUD shows no ammo/reload state: a clip of 1 with a near-instant reload */
-  noClip?: boolean;
   /** full damage from `closeRange` up to this distance, then linear falloff */
   optimal: number;
   /** shot ends here; damage at max range is `minMul` of full */

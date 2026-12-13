@@ -10,7 +10,7 @@ A weapon only fits a hardpoint of its own class (light / medium / heavy). Chassi
 |---|---|
 | Light | **Needler** close-range spray · **Laser** single-shot beam, long range · **Seer-S** long-range, no falloff, low DPS · **Sling** slow-bullet revolver |
 | Medium | **Vulkan-L** machine gun, big clip · **Laser-MX** · **Salvo** close missile volley · **Seer-M** like Seer-S, weak up close · **Cooker** plasma, shallow falloff · **Pnch** single-shot cannon |
-| Heavy | **Vulkan-H** machine gun with no clip · **Laser-HX** hardest hitscan · **Burst** heavy Salvo, hard cutoff · **Pnch-S** two-barrel Pnch · **Pnch-R** long-range flat shell |
+| Heavy | **Vulkan-H** heavy machine gun, single shots with a very short reload · **Laser-HX** hardest hitscan · **Burst** clip-fed rocket launcher, gradual falloff · **Pnch-S** two-barrel Pnch · **Pnch-R** long-range flat shell |
 
 Bigger class means more damage, more durability and a bigger model.
 
@@ -24,7 +24,6 @@ Bigger class means more damage, more durability and a bigger model.
 | **partial** | Rounds trickle back after a pause without firing. Emptying the clip **overheats**: no fire until a full reload time has passed. |
 | **partial, no overheat** | Same trickle, but emptying has no extra penalty. |
 | **single shot** | A clip of 1: every shot has its own reload. |
-| **no clip** | A single shot with a near-instant reload. The HUD shows no ammo. |
 
 ### Damage over distance
 
@@ -33,31 +32,42 @@ Multiplier by travelled distance: an optional ramp up from close range, full up 
 ### Other
 
 - Projectile damage uses distance travelled, not distance to the shooter. Splash damages nearby targets, fading with distance.
-- A per-weapon multiplier scales damage against buildings.
+- A per-weapon multiplier scales damage against structures and terrain ([destruction.md](destruction.md)).
 - **Spread** is a cone, deterministic per shot, so client prediction matches the host.
 - **Durability** is the weapon's own HP; see [combat.md](combat.md#damage).
 - Hangar stats: *burst DPS* is damage while the clip lasts; *sustained DPS* includes emptying the clip and waiting for the refill.
 
 ## Fire groups
 
-Every weapon is assigned to a **group, 1 to 5**, in the Hangar. In a match:
+Every weapon belongs to any number of the **5 fire groups**, set in the Hangar (toggle each group pill per hardpoint; a weapon can be in several, or none). In a match:
 
-- **1–5** toggle a group on or off (all start on). Weapons of an off group are dimmed in the HUD.
-- **LMB fires the toggled groups, RMB fires every group.**
-- A setting **swaps the buttons** (LMB all, RMB toggled).
+- **1–5 select the active group**, one at a time. Weapons not in it are dimmed in the HUD.
+- **LMB fires the active group, RMB fires every weapon regardless of group.**
+- A setting **swaps the buttons** (LMB all, RMB active group).
 
-Default assignment: arms in group 1, shoulders and chest in group 2.
+This makes a loadout's groups presets to switch between (e.g. a close-range set and a long-range set on the same mech), not an on/off toggle per weapon. Default assignment: arms in group 1, shoulders and chest in group 2, one group each.
 
 ## Balance
 
 1. **In-class spread:** within a class, the best sustained DPS is at most about twice the worst. Burst DPS may differ much more (the clip-dump weapons).
-2. **Weakest bot vs heavy:** even the weakest bot loadout must kill a heavy mech within about a minute (bots fire in bursts, spread their aim and rarely use the second group, so real DPS is well below the sustained number).
+2. **Same range, similar DPS:** weapons with similar effective range should have similar sustained DPS unless they trade it for something. Rockets get extra on-paper DPS to account for spread and travel time. The machine guns get no premium for a big or missing clip.
+3. **Projectiles are fast enough to hit at their range.** Sling is deliberately the slowest of them all.
+4. **Weakest bot vs heavy:** even the weakest bot loadout must kill a heavy mech within about a minute (bots fire in bursts, spread their aim and rarely use the second group, so real DPS is well below the sustained number).
 
 Knobs: weapon damage in `data/weapons.json`, mech HP in `data/mechs.json`.
 
 ## Decisions
 
+- Close-range weapons keep full damage through the start of typical engagements. Needler outranges Sling both before falloff and at maximum reach. Pnch-R sets the sniper limit.
+
+- **Alpha and dps weapons play differently:** the cannons (Pnch, Pnch-R) reload for 6–9 s and Pnch-S, Salvo and Cooker recharge slowly, with damage raised to keep their sustained damage about where it was. The idea is hit and run, or twisting the torso away while they come back, against dps weapons (Needler, Vulkans, Seers, Sling) that never stop. Salvo has no overheat or recharge delay, so holding fire after the initial volley uses each rocket as it refills.
+- **Fire groups are membership, not an on/off toggle:** a weapon can sit in several groups; one group is "active" at a time (the number keys select it, replacing the previous one) and LMB fires only that group. Reworked from the original "all groups on, 1–5 toggles one off" so a loadout can hold distinct weapon sets to switch between.
+- **Ranges, projectile speeds, drop and splash were doubled** (projectile widths 2.5×) when mechs became 10–20 m tall, so a fight still spans a few mech heights to many; damage, rates and DPS are unchanged. Barrel lengths follow the mech scale.
+
 - The roster replaced an older one (Autocannon, Rocket Pod, Plasma Caster, Railgun, Missile Salvo, Flak). Saved loadouts with removed ids fall back to the first weapon of that class.
-- **Single shot** = clip of 1 with a reload after every shot. **No clip** (Vulkan-H) is that with a near-instant reload (as fast as the tick rate allows).
+- **Single shot** = clip of 1 with a reload after every shot. Burst fires one rocket at a time while held, then reloads the whole clip when empty or on manual reload. Its damage falls gradually beyond optimal range.
+- **Vulkan-H is a single-shot weapon like Pnch, with a very short reload** (0.12 s), and shows it. It is the dps end of the heavy class.
 - Seer is the old Laser's rapid-recharge fire; the new Laser is the single-shot beam.
+- **"Increase weapon speeds"** was read as projectile speed (spread was not touched). Every projectile weapon got faster, keeping Sling the slowest and Pnch-R the fastest.
+- **Vulkans** lost damage until their sustained DPS matched their range peers (Cooker, Burst, Pnch-S); Pnch was raised and Cooker lowered slightly so same-range medium weapons sit close together. Salvo stays a short-range burst weapon.
 - Damage was raised across the board by one common factor to meet balance rule 2, instead of tuning each weapon.

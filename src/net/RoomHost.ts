@@ -2,6 +2,7 @@ import { sanitizeLoadout } from "../content/loadout";
 import { CHASSIS } from "../content/mechs";
 import { WEAPONS } from "../content/weapons";
 import { MAPS } from "../content/maps";
+import { BAKE_HASH } from "../content/world";
 import { HostSim } from "../sim/HostSim";
 import { DT } from "../sim/kinematics";
 import { initPhysics } from "../sim/physics";
@@ -58,8 +59,7 @@ export class RoomHost {
   async open(): Promise<Channel> {
     await initPhysics();
     if (this.transport) {
-      await this.transport.start(
-        this.code,
+      this.code = await this.transport.start(
         (peerId, ch) => this.attach(ch, peerId),
         (peerId) => {
           const pid = this.peerToPid.get(peerId);
@@ -91,6 +91,11 @@ export class RoomHost {
   }
 
   private handleJoin(ch: Channel, peerKey: string, msg: Extract<ClientMsg, { t: "join" }>): number {
+    if (msg.bake !== BAKE_HASH) {
+      ch.sendRel({ t: "reject", reason: "Game version differs from the host: reload" } satisfies HostMsg);
+      setTimeout(() => ch.close(), 500);
+      return -1;
+    }
     const humans = [...this.players.values()].filter((p) => !p.bot).length;
     if (humans >= this.settings.maxPlayers) {
       ch.sendRel({ t: "reject", reason: "Room is full" } satisfies HostMsg);
@@ -204,8 +209,8 @@ export class RoomHost {
   // ------------------------------------------------------------ host actions
 
   updateSettings(s: Partial<RoomSettings>) {
-    if (this.phase !== "lobby" || this.settings.public) return; // fixed public rooms are locked
-    const next = { ...this.settings, ...s };
+    if (this.phase !== "lobby" || this.settings.fixed) return; // fixed public rooms are locked
+    const next = { ...this.settings, ...s, public: this.settings.public, fixed: undefined };
     next.name = String(next.name).slice(0, 32) || "Room";
     next.mode = next.mode === "tdm" ? "tdm" : "ffa";
     if (!MAPS.some((m) => m.id === next.map)) next.map = MAPS[0].id;
@@ -307,14 +312,20 @@ export class RoomHost {
       this.directory.advertise(null);
       return;
     }
-    // name/mode/map come from the static room list; the directory only publishes when this changes
+    // the directory only publishes when this changes
     const host = [...this.players.values()].find((p) => p.host);
+    const s = this.settings;
     this.directory.advertise({
       t: "ad",
       code: this.code,
       host: host?.name ?? "?",
       players: [...this.players.values()].filter((p) => !p.bot).length,
+      max: s.maxPlayers,
       inGame: this.phase === "game",
+      name: s.name,
+      mode: s.mode,
+      map: s.map,
+      ...(s.fixed ? { fixed: s.fixed } : {}),
     });
   }
 

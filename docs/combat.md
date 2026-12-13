@@ -12,6 +12,7 @@ Code: `src/sim/` (shared by host and predicting client), `src/scenes/GameScene.t
 - A weapon at zero durability goes offline until respawn (HUD: `OFFLINE`).
 - Friendly fire is off in team deathmatch; self-damage is off.
 - **Lag compensation:** hitscan, projectiles and splash test targets where the shooter saw them, capped. See [netcode.md](netcode.md#lag-compensation).
+- **Damage dealt** (kills, deaths, scoreboard, the HUD's live readout, end-of-match callouts: [ui-design.md](ui-design.md#hud)) credits the attacker with what was actually removed, not the raw hit — a shot that overkills an already-low part doesn't inflate the total.
 
 ## Aiming
 

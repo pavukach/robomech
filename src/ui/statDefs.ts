@@ -16,7 +16,6 @@ export const WEAPON_STATS: StatDef[] = [
 ];
 
 function reloadFact(w: WeaponDef): string {
-  if (w.noClip) return "No clip";
   if (w.reload === "full") return w.clip === 1 ? "Single shot" : "Full clip";
   return `Recharge ${w.refillRate}/s · ${w.overheat === false ? "no overheat" : "overheat"}`;
 }
@@ -55,6 +54,7 @@ const armour = (c: ChassisDef) => HP_PARTS.reduce((s, k) => s + c.hp[k], 0);
 const cmax = (f: (c: ChassisDef) => number) => Math.max(...CHASSIS.map(f));
 
 export const CHASSIS_STATS: StatDef[] = [
+  { key: "height", label: "Height m", max: cmax((c) => c.dims.height), better: "low", fmt: (v) => v.toFixed(1) },
   { key: "speed", label: "Speed m/s", max: cmax((c) => c.speed), better: "high" },
   { key: "turn", label: "Leg turn °/s", max: cmax((c) => (c.legTurnRate * 180) / Math.PI), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "torsoTurn", label: "Torso turn °/s", max: cmax((c) => (c.torsoTurnRate * 180) / Math.PI), better: "high", fmt: (v) => v.toFixed(0) },
@@ -71,6 +71,7 @@ export function chassisItem(c: ChassisDef): CarouselItem<string> {
     value: c.id,
     name: c.name,
     stats: {
+      height: c.dims.height,
       speed: c.speed,
       turn: (c.legTurnRate * 180) / Math.PI,
       torsoTurn: (c.torsoTurnRate * 180) / Math.PI,

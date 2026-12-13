@@ -29,7 +29,6 @@ export interface Showpiece {
   /** vertical centre of the model */
   center: number;
   setYaw(yaw: number): void;
-  setOpacity(a: number): void;
   dispose(): void;
 }
 
@@ -82,12 +81,11 @@ export function statTable(defs: StatDef[], cur: Record<string, number | null>, r
   );
 }
 
-const SIDE_OPACITY = 0.3;
 const SIDE_SCALE = 0.75;
 
 /**
  * Full-screen carousel: candidate in the centre (rotatable), previous / next
- * half-transparent at the sides, stats panel below. The owner must call
+ * smaller at the sides, stats panel below. The owner must call
  * update(dt) every frame.
  */
 export class CarouselOverlay<T> {
@@ -186,7 +184,6 @@ export class CarouselOverlay<T> {
       const holder = new THREE.Group();
       holder.add(piece.root);
       this.rail.add(holder);
-      if (side !== 0) piece.setOpacity(SIDE_OPACITY);
       this.pieces.push({ piece, holder, side });
     }
     const c = this.pieces.find((p) => p.side === 0)!.piece;

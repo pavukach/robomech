@@ -3,7 +3,7 @@
  * code in src/models/ (spec: docs/models.md); geometry is built once per chassis / weapon and shared.
  */
 import * as THREE from "three";
-import { BARREL, type ChassisDef, type MountDef } from "../content/mechs";
+import { BARREL, designChassis, MECH_SCALE, type ChassisDef, type MountDef } from "../content/mechs";
 import { weaponOrNull, type WeaponDef } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
 import type { Pose } from "../sim/kinematics";
@@ -42,6 +42,7 @@ function sides(p: Parts): [Built, Built] {
   return [p.build(), p.build(true)];
 }
 
+/** `c` is the design-space chassis (see designChassis) */
 function chassisGeo(c: ChassisDef): ChassisGeo {
   let g = chassisCache.get(c.id);
   if (g) return g;
@@ -69,7 +70,7 @@ function weaponGeo(def: WeaponDef): Built {
   const key = `${def.model}:${def.cls}`;
   let g = weaponCache.get(key);
   if (!g) {
-    g = make((p) => WEAPON_MODELS[def.model](p, BARREL[def.cls], CLASS_SCALE[def.cls])).build();
+    g = make((p) => WEAPON_MODELS[def.model](p, BARREL[def.cls] / MECH_SCALE, CLASS_SCALE[def.cls])).build();
     weaponCache.set(key, g);
   }
   return g;
@@ -119,14 +120,6 @@ class Palette {
     return [this.body, this.dark, this.metal, this.accent, this.glass, ...this.glows.values()];
   }
 
-  setOpacity(a: number) {
-    for (const m of this.all()) {
-      m.transparent = a < 1;
-      m.opacity = a;
-      m.depthWrite = a >= 1;
-    }
-  }
-
   dispose() {
     for (const m of this.all()) m.dispose();
   }
@@ -164,13 +157,23 @@ export class MechModel {
   private deadT = 0;
   private airT = 0;
   private dead = false;
+  /** real chassis (speed, stride) and its design-space twin (everything drawn) */
   private c: ChassisDef;
+  private dc: ChassisDef;
+  private thighLen = 0;
+  private shinLen = 0;
+  /** how far above (+) or below (-) its level stance each foot has to reach to meet the ground, design units */
+  private footDy = [0, 0];
 
-  constructor(c: ChassisDef, loadout: Loadout, accent: number) {
-    this.c = c;
+  constructor(realChassis: ChassisDef, loadout: Loadout, accent: number) {
+    this.c = realChassis;
+    const c = (this.dc = designChassis(realChassis));
+    this.root.scale.setScalar(MECH_SCALE);
     const d = c.dims;
     const g = chassisGeo(c);
     this.spec = g.spec;
+    this.thighLen = g.thighLen;
+    this.shinLen = g.shinLen;
     const pal = (this.pal = new Palette(c.color, accent));
 
     // ---- legs (index 0 = left, +X)
@@ -225,7 +228,11 @@ export class MechModel {
     });
   }
 
-  update(pose: Pose, speed: number, dt: number, airborne = false) {
+  /**
+   * `ground`: ground height under a point (world; `y` is the mech's own height, where to look from), for procedural foot placement. Without it the legs just
+   * walk on a level floor (menus, the hangar).
+   */
+  update(pose: Pose, speed: number, dt: number, airborne = false, ground?: (x: number, z: number, y: number) => number) {
     this.root.position.set(pose.x, pose.y, pose.z);
     this.root.rotation.y = pose.legYaw;
     this.torso.rotation.y = pose.torsoYaw - pose.legYaw;
@@ -241,18 +248,46 @@ export class MechModel {
     const amp = Math.min(1, Math.abs(speed) / (this.c.speed * 0.6));
     const stride = this.c.dims.legH * 1.1;
     this.phase += (speed * dt * Math.PI) / stride;
-    const dir = speed < 0 ? -1 : 1;
     this.airT += ((airborne ? 1 : 0) - this.airT) * Math.min(1, dt * 10);
     this.deadT += ((this.dead ? 1 : 0) - this.deadT) * Math.min(1, dt * 4);
     const air = this.airT > 0.01 ? this.airT : 0;
     const dead = this.deadT > 0.001 ? this.deadT : 0;
     this.legs.forEach((l, i) => {
       const ph = this.phase + i * Math.PI;
-      let th = rig.thigh + Math.sin(ph) * 0.5 * amp * dir;
-      let sh = rig.shin + k * Math.max(0, Math.sin(ph + Math.PI / 2)) * 0.7 * amp;
+      // phase runs backwards when walking backwards, so the swing reverses by itself.
+      // The knee folds during the swing half (foot returning), for either direction.
+      let th = rig.thigh + Math.sin(ph) * 0.5 * amp;
+      let sh = rig.shin + k * Math.max(0, -Math.cos(ph)) * 0.7 * amp;
       // tuck while airborne
       th += (rig.thigh - k * (0.5 + i * 0.25) - th) * air;
       sh += (rig.shin + k * 0.9 - sh) * air;
+      // procedural foot placement: wherever the animated foot would land, reach the real ground there
+      // (two-bone IK in the leg's plane; with a level floor it gives back exactly the animated pose)
+      if (ground && !air && !dead) {
+        const L1 = this.thighLen;
+        const L2 = this.shinLen;
+        const fz = -(L1 * Math.sin(th) + L2 * Math.sin(th + sh));
+        const fy = -(L1 * Math.cos(th) + L2 * Math.cos(th + sh));
+        const side = i ? -1 : 1;
+        const lx = side * this.dc.dims.legX * MECH_SCALE;
+        const lz = fz * MECH_SCALE;
+        const wx = pose.x + Math.cos(pose.legYaw) * lx + Math.sin(pose.legYaw) * lz;
+        const wz = pose.z - Math.sin(pose.legYaw) * lx + Math.cos(pose.legYaw) * lz;
+        const reach = 0.35 * (L1 + L2);
+        const want = Math.max(-reach, Math.min(reach, (ground(wx, wz, pose.y) - pose.y) / MECH_SCALE));
+        this.footDy[i] += (want - this.footDy[i]) * Math.min(1, dt * 14);
+        const ty = fy + this.footDy[i];
+        const d = Math.max(Math.abs(L1 - L2) + 0.02, Math.min(L1 + L2 - 0.02, Math.hypot(fz, ty)));
+        const phi = Math.atan2(-fz, -ty);
+        const alpha = Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d))));
+        const th1 = phi - k * alpha;
+        const kz = -L1 * Math.sin(th1);
+        const ky = -L1 * Math.cos(th1);
+        const tz2 = (d / Math.hypot(fz, ty)) * fz;
+        const ty2 = (d / Math.hypot(fz, ty)) * ty;
+        th = th1;
+        sh = Math.atan2(-(tz2 - kz), -(ty2 - ky)) - th1;
+      }
       // kneel when dead
       th += (-k * 1.1 - th) * dead;
       sh += (k * 1.9 - sh) * dead;
@@ -263,9 +298,9 @@ export class MechModel {
     });
 
     const bob = Math.abs(Math.sin(this.phase)) * 0.18 * amp * (1 - air);
-    const slump = dead * this.c.dims.legH * 0.55;
-    this.hips.position.y = this.c.dims.legH - bob - slump;
-    this.torso.position.y = this.c.dims.torsoY - bob - slump;
+    const slump = dead * this.dc.dims.legH * 0.55;
+    this.hips.position.y = this.dc.dims.legH - bob - slump;
+    this.torso.position.y = this.dc.dims.torsoY - bob - slump;
     this.torso.rotation.x = dead * 0.5;
   }
 
@@ -276,11 +311,6 @@ export class MechModel {
     this.pal.body.color.setHex(this.c.color).multiplyScalar(alive ? 1 : 0.25);
     this.pal.accent.emissiveIntensity = alive ? 0.08 : 0;
     this.pal.glass.emissiveIntensity = alive ? 0.25 : 0;
-  }
-
-  /** fade the whole model (used for carousel neighbours) */
-  setOpacity(a: number) {
-    this.pal.setOpacity(a);
   }
 
   isAlive() {
@@ -305,12 +335,8 @@ export class WeaponModel {
     const g = new THREE.Group();
     meshes(g, weaponGeo(def), this.pal, def.color);
     // centre the model on its length
-    g.position.z = -BARREL[def.cls] / 2;
+    g.position.z = -BARREL[def.cls] / MECH_SCALE / 2;
     this.root.add(g);
-  }
-
-  setOpacity(a: number) {
-    this.pal.setOpacity(a);
   }
 
   dispose() {

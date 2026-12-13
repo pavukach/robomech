@@ -1,6 +1,7 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
+import { GAME } from "../content/data";
 import type { ChassisDef } from "../content/mechs";
-import { GROUPS_MECH, mechCapsule } from "./physics";
+import { mechCapsule, Q_MOVE, terrainColliders } from "./physics";
 import { angleDiff, approachAngle, wrapAngle } from "./kinematics";
 
 export interface MoveState {
@@ -29,7 +30,7 @@ export interface Mover {
   chassis: ChassisDef;
 }
 
-const GRAVITY = 30;
+const GRAVITY = GAME.gravity;
 
 /**
  * Strafe-style movement: input is camera-relative, legs turn toward the
@@ -72,7 +73,7 @@ export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: bo
   }
 
   st.vy -= GRAVITY * dt;
-  if (st.grounded && st.vy < -2) st.vy = -2;
+  if (st.grounded && st.vy < -5) st.vy = -5;
   st.jumpCd = Math.max(0, st.jumpCd - dt);
   const ab = c.ability;
   if (ab?.id === "jump" && inp.jump && st.grounded && st.jumpCd <= 0 && !legsBroken) {
@@ -83,15 +84,27 @@ export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: bo
 
   const cap = mechCapsule(c);
   m.collider.setTranslation({ x: st.x, y: st.y + cap.centerY, z: st.z });
-  m.kcc.computeColliderMovement(m.collider, { x: vx * dt, y: st.vy * dt, z: vz * dt }, undefined, GROUPS_MECH);
+  m.kcc.computeColliderMovement(m.collider, { x: vx * dt, y: st.vy * dt, z: vz * dt }, undefined, Q_MOVE);
+  // Scramble up sheer crater faces when driving into them. Never climb a building or arena wall.
+  if (speed > 0 && st.vy <= 0) {
+    for (let i = 0; i < m.kcc.numComputedCollisions(); i++) {
+      const hit = m.kcc.computedCollision(i);
+      if (!hit?.collider || !terrainColliders.has(hit.collider)) continue;
+      const n = hit.normal1;
+      if (Math.abs(n.y) > 0.3 || vx * n.x + vz * n.z > -speed * 0.3) continue;
+      m.kcc.computeColliderMovement(m.collider, { x: vx * dt, y: speed * dt, z: vz * dt }, undefined, Q_MOVE);
+      st.vy = 0;
+      break;
+    }
+  }
   const mv = m.kcc.computedMovement();
   st.x += mv.x;
   st.y += mv.y;
   st.z += mv.z;
   st.grounded = m.kcc.computedGrounded();
   if (st.grounded && st.vy < 0) st.vy = 0;
-  if (st.y < -30) {
-    st.y = 10;
+  if (st.y < -100) {
+    st.y = 60;
     st.vy = 0;
   }
   m.collider.setTranslation({ x: st.x, y: st.y + cap.centerY, z: st.z });

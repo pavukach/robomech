@@ -1,11 +1,11 @@
 import type { GameMode, RoomSettings } from "../net/protocol";
 
 /**
- * Fixed public rooms. The lobby lists these without any network traffic; the first pilot to
- * enter an empty one becomes its host. Live occupancy comes from small status messages the
- * host publishes only when something changes. Custom rooms are private (join by code).
+ * Fixed public rooms: always listed in the lobby, settings locked. The first pilot to enter an
+ * empty one becomes its host. Custom rooms are listed too when their host makes them public.
  *
- * Codes contain "-", which random private codes never do, so the two can't collide.
+ * `code` identifies the room (netlib gives the live lobby its own code). In local mode it is the
+ * room code itself; it contains "-", which random codes never do, so the two can't collide.
  */
 export interface PublicRoom {
   code: string;
@@ -15,10 +15,10 @@ export interface PublicRoom {
 }
 
 export const PUBLIC_ROOMS: PublicRoom[] = [
-  { code: "PUB-ALPHA", name: "Alpha", mode: "ffa", map: "foundry" },
-  { code: "PUB-BRAVO", name: "Bravo", mode: "ffa", map: "outpost" },
-  { code: "PUB-CHARLIE", name: "Charlie", mode: "tdm", map: "foundry" },
-  { code: "PUB-DELTA", name: "Delta", mode: "tdm", map: "outpost" },
+  { code: "PUB-ALPHA", name: "Alpha", mode: "ffa", map: "highlands" },
+  { code: "PUB-BRAVO", name: "Bravo", mode: "ffa", map: "badlands" },
+  { code: "PUB-CHARLIE", name: "Charlie", mode: "tdm", map: "highlands" },
+  { code: "PUB-DELTA", name: "Delta", mode: "tdm", map: "badlands" },
 ];
 
 export const PUBLIC_MAX_PLAYERS = 8;
@@ -30,6 +30,7 @@ export function publicRoomSettings(r: PublicRoom): RoomSettings {
     map: r.map,
     maxPlayers: PUBLIC_MAX_PLAYERS,
     public: true,
+    fixed: r.code,
     scoreLimit: r.mode === "tdm" ? 30 : 15,
     timeLimit: 600,
   };

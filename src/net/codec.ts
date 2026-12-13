@@ -1,5 +1,5 @@
 /* Binary encoding for the two high-rate unreliable messages: snapshots ("s") and inputs ("in").
- * Everything else stays JSON. Decoding returns the same object shapes as protocol.ts, so
+ * Everything else stays JSON, including destroy/init cuts: [vertex id, total depth in cm][]. Decoding returns the same object shapes as protocol.ts, so
  * game code never sees the wire format. Layouts (little endian):
  *
  * snapshot: u8 type | u32 k | i32 a | u16 time | u16 nMech | mech* | u8 hasMe [me] | u16 nFx | fx*

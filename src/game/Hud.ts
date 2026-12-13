@@ -1,5 +1,6 @@
 import type { ChassisDef, HpPart } from "../content/mechs";
 import type { Loadout } from "../content/loadout";
+import { GAME } from "../content/data";
 import { h } from "../core/dom";
 import { WState, type WeaponState } from "../sim/weaponState";
 
@@ -7,6 +8,7 @@ export interface ScoreRow {
   name: string;
   kills: number;
   deaths: number;
+  damage: number;
   team: 0 | 1;
   me: boolean;
   chassis: string;
@@ -45,7 +47,11 @@ export class Hud {
   private boardEl = h("div", { class: "hud-board hidden" });
   private overlayEl = h("div", { class: "hud-overlay hidden" });
   tagsEl = h("div", { class: "hud-tags" });
-  private weaponRows: { group: number; row: HTMLElement; bar: HTMLElement; ammo: HTMLElement; state: HTMLElement; dur: HTMLElement }[] = [];
+  private weaponRows: { group: number; row: HTMLElement; pips: HTMLElement[]; bar: HTMLElement; ammo: HTMLElement; state: HTMLElement; dur: HTMLElement }[] = [];
+  /** damage just dealt, summed over a short burst, shown at the cross */
+  private dmgEl = h("div", { class: "hud-dmg" });
+  private dmgAcc = 0;
+  private dmgTimer = 0;
   private msgTimer = 0;
   private hitTimer = 0;
   private lastLeg = NaN;
@@ -60,6 +66,7 @@ export class Hud {
       this.reticle,
       this.dot,
       this.hitEl,
+      this.dmgEl,
       this.rangeEl,
       this.topEl,
       this.feedEl,
@@ -114,24 +121,31 @@ export class Hud {
       const ammo = h("span", { class: "ammo" });
       const state = h("span", { class: "state" });
       const dur = h("span", { class: "dur" });
+      // every group number is shown, the ones this weapon belongs to lit: a weapon can be in any number of them
+      const pips = Array.from({ length: GAME.fireGroups }, (_, g) => h("i", { class: loadout.groups[i] & (1 << g) ? "in" : "" }, String(g + 1)));
+      const zone = h("i", { class: "zone", title: "Range" });
       const row = h(
         "div",
         { class: `wrow cls-${m.cls}` },
-        h("span", { class: "grp" }, String(loadout.groups[i])),
+        h("span", { class: "grp" }, ...pips),
         h("span", { class: "wname" }, names[i] ?? "—"),
+        zone,
         dur,
         ammo,
         state,
         h("div", { class: "bar" }, bar),
       );
       this.weaponsEl.append(row);
-      this.weaponRows.push({ group: loadout.groups[i], row, bar, ammo, state, dur });
+      this.weaponRows.push({ group: loadout.groups[i], row, pips, bar, ammo, state, dur });
     });
   }
 
-  /** dim the weapons whose fire group is switched off (mask bit g - 1) */
-  setGroups(mask: number) {
-    for (const r of this.weaponRows) r.row.classList.toggle("off", (mask & (1 << (r.group - 1))) === 0);
+  /** dim the weapons not in the active fire group (LMB won't fire them) */
+  setActiveGroup(active: number) {
+    for (const r of this.weaponRows) {
+      r.row.classList.toggle("off", (r.group & (1 << (active - 1))) === 0);
+      r.pips.forEach((p, g) => p.classList.toggle("act", g === active - 1));
+    }
   }
 
   /** dist = range-finder distance, used to flag weapons out of effective range */
@@ -143,21 +157,20 @@ export class Hud {
         r.row.classList.add("empty");
         return;
       }
-      const noClip = !!w.def.noClip;
-      r.bar.style.width = noClip ? "100%" : `${Math.round(w.fraction() * 100)}%`;
-      r.ammo.textContent = noClip ? "--" : `${String(w.ammo).padStart(2, "0")}/${w.def.clip}`;
+      r.bar.style.width = `${Math.round(w.fraction() * 100)}%`;
+      r.ammo.textContent = `${String(w.ammo).padStart(2, "0")}/${w.def.clip}`;
       const f = w.hp / w.def.hp;
       r.dur.textContent = String(Math.max(0, Math.ceil(w.hp)));
       r.dur.dataset.level = level(f);
       let s = "";
       let cls = "";
-      if (w.state === WState.Reloading && !noClip) [s, cls] = ["Reload", "reloading"];
+      if (w.state === WState.Reloading) [s, cls] = ["Reload", "reloading"];
       else if (w.state === WState.Overheated) [s, cls] = ["Overheat", "overheat"];
       else if (w.state === WState.Destroyed) [s, cls] = ["Offline", "destroyed"];
-      else if (dist !== null && dist > w.def.range) [s, cls] = ["Range", "out"];
-      else if (dist !== null && dist > w.def.optimal) [s, cls] = ["Falloff", "falloff"];
       if (r.state.textContent !== s) r.state.textContent = s;
       r.row.dataset.state = cls;
+      // the range lamp: full damage / falling off / out of range. It never stops a weapon firing.
+      r.row.dataset.zone = dist === null ? "" : dist > w.def.range ? "out" : dist > w.def.optimal ? "falloff" : "ok";
     });
   }
 
@@ -246,10 +259,24 @@ export class Hud {
     this.reticle.style.top = `${y}px`;
     this.rangeEl.style.left = `${x}px`;
     this.rangeEl.style.top = `${y + 24}px`;
+    this.dmgEl.style.left = `${x + 26}px`;
+    this.dmgEl.style.top = `${y - 8}px`;
   }
 
   setTop(html: string) {
     if (this.topEl.innerHTML !== html) this.topEl.innerHTML = html;
+  }
+
+  /** damage a hit just did, summed with the others in the same burst, so you can see you're landing shots */
+  damageDealt(dmg: number) {
+    this.dmgAcc = this.dmgTimer ? this.dmgAcc + dmg : dmg;
+    this.dmgEl.textContent = `+${Math.round(this.dmgAcc)}`;
+    this.dmgEl.classList.add("show");
+    clearTimeout(this.dmgTimer);
+    this.dmgTimer = window.setTimeout(() => {
+      this.dmgTimer = 0;
+      this.dmgEl.classList.remove("show");
+    }, 900);
   }
 
   hit(killed: boolean) {
@@ -299,8 +326,8 @@ export class Hud {
         h(
           "table",
           null,
-          h("tr", null, h("th", null, "Pilot"), h("th", null, "Mech"), h("th", null, "K"), h("th", null, "D")),
-          ...list.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), h("td", null, r.chassis), h("td", null, r.kills), h("td", null, r.deaths))),
+          h("tr", null, h("th", null, "Pilot"), h("th", null, "Mech"), h("th", null, "K"), h("th", null, "D"), h("th", null, "DMG")),
+          ...list.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), h("td", null, r.chassis), h("td", null, r.kills), h("td", null, r.deaths), h("td", null, r.damage))),
         ),
       );
     this.boardEl.replaceChildren(
@@ -316,6 +343,7 @@ export class Hud {
   dispose() {
     clearTimeout(this.msgTimer);
     clearTimeout(this.hitTimer);
+    clearTimeout(this.dmgTimer);
     this.root.remove();
   }
 }

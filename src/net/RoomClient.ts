@@ -1,4 +1,5 @@
 import type { Loadout } from "../content/loadout";
+import { BAKE_HASH } from "../content/world";
 import type { Channel } from "./channel";
 import type { ClientMsg, HostMsg, MatchInit, RoomState } from "./protocol";
 
@@ -43,7 +44,7 @@ export class RoomClient {
   }
 
   join(name: string, loadout: Loadout) {
-    this.send({ t: "join", name, loadout });
+    this.send({ t: "join", name, loadout, bake: BAKE_HASH });
   }
 
   private handle(msg: HostMsg, rel: boolean) {

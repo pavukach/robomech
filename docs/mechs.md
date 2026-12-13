@@ -10,11 +10,15 @@ Numbers: `data/mechs.json`. Code: `src/content/mechs.ts`, `src/sim/movement.ts`.
 | `bastion` | Medium: balanced. Medium arms, light shoulders. |
 | `goliath` | Heavy: slow, most HP, heavy arms, medium shoulders and a light chest weapon. |
 
-Speed, turn rates, HP and hitbox size all grow with class. Bots have no stats of their own: they use their chassis.
+Height (10–20 m, see [Scale](game-design.md#scale)), hitbox size, HP and turn rates all grow with class; speed shrinks (the heavier the slower). Bots have no stats of their own: they use their chassis.
 
 ## Hardpoints
 
 Each hardpoint has a **class** (light / medium / heavy), a **mount** (arm or torso) and a default fire group. Arms carry the biggest weapons of their chassis. See [weapons.md](weapons.md#fire-groups) for groups.
+
+## Mobility
+
+Mechs are all-terrain: they step over ~4 m ledges and climb steep hills (about 70°) at full speed. Even without a jump, they can scramble up exposed crater walls by moving into them. Bots use the same movement, and change direction (and jump, if they can) when they notice they are stuck. Legs place their feet on the real ground ([models.md](models.md#animation)).
 
 ## Health
 

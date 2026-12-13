@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { V3 } from "../content/mechs";
+import { MECH_SCALE as S, type V3 } from "../content/mechs";
 import type { WeaponDef } from "../content/weapons";
 
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
@@ -33,6 +33,9 @@ export class Effects {
   private projMats = new Map<number, THREE.MeshBasicMaterial>();
   private tmp = new THREE.Vector3();
 
+  /** called for every explosion (debris uses it to shove fragments) */
+  onExplosion: ((p: V3, radius: number) => void) | null = null;
+
   constructor(private scene: THREE.Scene) {}
 
   private basic(color: number, opacity = 1) {
@@ -51,7 +54,7 @@ export class Effects {
     if (len < 0.01) return;
     // lasers get a thicker, longer-lived beam as the class grows; seer beams are hair-thin
     const laser = def.model === "laser";
-    const thick = laser ? { light: 0.07, medium: 0.11, heavy: 0.2 }[def.cls] : def.model === "seer" ? 0.03 : 0.05;
+    const thick = S * (laser ? { light: 0.07, medium: 0.11, heavy: 0.2 }[def.cls] : def.model === "seer" ? 0.03 : 0.05);
     const life = laser ? 0.12 + (def.cls === "heavy" ? 0.12 : 0) : 0.07;
     const mat = this.basic(def.color, 0.9);
     const m = new THREE.Mesh(CYL, mat);
@@ -60,8 +63,8 @@ export class Effects {
     m.scale.set(thick, thick, len);
     this.scene.add(m);
     this.fading.push({ obj: m, mat, life, max: life, op: 0.9 });
-    this.flash(from, def.color, 0.35 + thick * 2, 0.06);
-    if (!laser) this.flash(to, 0xffd9a0, 0.3, 0.1);
+    this.flash(from, def.color, 0.35 * S + thick * 2, 0.06);
+    if (!laser) this.flash(to, 0xffd9a0, 0.3 * S, 0.1);
   }
 
   flash(p: V3, color: number, size: number, life: number) {
@@ -74,6 +77,7 @@ export class Effects {
   }
 
   explosion(p: V3, radius: number, color: number) {
+    this.onExplosion?.(p, radius);
     const mat = this.basic(color, 0.7);
     const m = new THREE.Mesh(SPHERE, mat);
     m.position.set(p[0], p[1], p[2]);
@@ -91,8 +95,8 @@ export class Effects {
       this.projMats.set(def.color, mat);
     }
     const mesh = new THREE.Mesh(CYL, mat);
-    const r = def.projSize ?? 0.16;
-    mesh.scale.set(r, r, def.model === "plasma" ? 1.2 : 2.2);
+    const r = def.projSize ?? 0.16 * S;
+    mesh.scale.set(r, r, (def.model === "plasma" ? 1.2 : 2.2) * S);
     const speed = def.projectileSpeed ?? 100;
     const p: Proj = {
       mesh,
@@ -106,7 +110,7 @@ export class Effects {
     mesh.position.copy(p.pos);
     this.scene.add(mesh);
     this.projs.set(id, p);
-    this.flash(origin, def.color, 0.5, 0.06);
+    this.flash(origin, def.color, 0.5 * S, 0.06);
   }
 
   update(dt: number, ray: Raycaster) {
@@ -130,7 +134,7 @@ export class Effects {
       const hit = ray([p.pos.x, p.pos.y, p.pos.z], dir, len, p.own);
       if (hit !== null) {
         const at: V3 = [p.pos.x + dir[0] * hit, p.pos.y + dir[1] * hit, p.pos.z + dir[2] * hit];
-        this.explosion(at, p.def.splash ?? 1.2, p.def.color);
+        this.explosion(at, p.def.splash ?? 1.2 * S, p.def.color);
         this.removeProj(id);
         continue;
       }

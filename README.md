@@ -2,26 +2,25 @@
 
 Third-person 3D mech arena shooter. Browser-only, peer-to-peer: one player's client hosts the match and is the source of truth.
 
-**Stack:** TypeScript · Vite · three.js · Rapier (`@dimforge/rapier3d-compat`) · Metered Realtime (`@metered-ca/realtime`).
+**Stack:** TypeScript · Vite · three.js · Rapier (`@dimforge/rapier3d-compat`) · Poki netlib (`@poki/netlib`).
 
 ## Run
 
 ```sh
 npm install
-cp .env.example .env      # optionally put a Metered key in it
 npm run dev
 ```
 
-`npm run typecheck` checks types, `npm run build` typechecks and builds.
+`npm run typecheck` checks types, `npm run build` typechecks and builds. Both `dev` and `build` run the map bake (`npm run bake` runs it alone); its output in `src/generated/` is not checked in.
 
 ### Network modes
 
 | Mode | When | How it works |
 |---|---|---|
-| **Metered** | `VITE_METERED_KEY` is set | Public room status and WebRTC signalling go through Metered. Game traffic flows over P2P WebRTC data channels, or a TURN relay when a direct path fails |
-| **Local** | no key, or `?net=local` | `BroadcastChannel`. Multiplayer between tabs of the same browser, for development |
+| **Netlib** | default | [Poki netlib](https://github.com/poki/netlib): free hosted signalling and lobby list, game traffic over P2P WebRTC data channels, or a TURN relay when a direct path fails |
+| **Local** | `?net=local` | `BroadcastChannel`. Multiplayer between tabs of the same browser, for development |
 
-**Metered key setup:** Dashboard → Realtime Messaging → API Keys → create a **publishable** (`pk_live_…`) key. Tick **Subscribe, Publish, Presence and Send**. `Send` is off by default, but WebRTC signalling needs it. Keep "Auto-inject TURN" enabled. If the lobby says `Room status offline … closeCode=1006` (or the app asks for a `pk_live_` key), the key is wrong: Metered rejects the connection with 401. Use the publishable key, not an app ID or the TURN API key.
+No key is needed. `VITE_NETLIB_GAME_ID` (optional, any UUID) separates your lobbies from other builds; the default is fixed in `src/net/netlib.ts`. The older Metered transport is still in `src/net/metered.ts` but not used.
 
 ## Docs
 
@@ -31,6 +30,7 @@ The docs are the spec: the code follows them, and they are updated with every ch
 - [Mechs](docs/mechs.md): chassis, hardpoints, health, turning
 - [Weapons](docs/weapons.md): roster, reload and falloff rules, fire groups, balance
 - [Combat](docs/combat.md): damage, aiming (cross and dot), match flow
+- [Destruction](docs/destruction.md): pieces, collapse, terrain, debris, the build-time bake
 - [Netcode](docs/netcode.md): topology, wire format, lag compensation, rooms, signalling budget
 - [UI design](docs/ui-design.md): cockpit interface, HUD, copy rules
 - [Models](docs/models.md): mech and weapon models as code, style, viewer (`/models.html`)
@@ -40,14 +40,16 @@ All tunable numbers (stats, damage, ranges, respawn...) are in [`data/`](data/RE
 ## Architecture
 
 ```
-data/        tunable numbers (JSON): mechs, weapons, game constants
+data/        tunable numbers (JSON): mechs, weapons, game constants, destruction
+scripts/     build-time bake: map pieces, support graph, terrain, fracture templates
 src/
-  content/   data: mechs, weapons, rooms, maps (procedural, deterministic), loadout validation
+  content/   data: mechs, weapons, rooms, map layouts, baked world loader, loadout validation
+  generated/ bake output (not checked in)
   sim/       shared deterministic simulation: movement (Rapier KCC), weapon state, shots,
              kinematics/hitboxes, HostSim (authoritative match), Bot
-  net/       protocol types, binary codec, transports (Metered / local), RoomHost, RoomClient
+  net/       protocol types, binary codec, transports (netlib / local; Metered kept, unused), RoomHost, RoomClient
   models/    mech and weapon models as code (low-poly kit, specs, dev viewer)
-  render/    mech rig and animation, map renderer (instanced destructible chunks), effects
+  render/    mech rig and animation, map renderer (pieces, terrain sectors), debris, effects
   game/      HUD, input
   ui/        carousel picker, stat definitions
   scenes/    Title, Hangar (customisation), Lobby (browser + room), Game

@@ -2,11 +2,11 @@ import type { App, Scene } from "../core/app";
 import { h, toast } from "../core/dom";
 import { saveSettings, settings } from "../core/settings";
 import { session } from "../core/session";
-import { CHASSIS } from "../content/mechs";
+import { CHASSIS, MECH_SCALE as K } from "../content/mechs";
 import { MAPS } from "../content/maps";
 import { MechModel, PLAYER_COLORS } from "../render/MechModel";
 import { Showroom } from "../render/Showroom";
-import { netMode } from "../net/transport";
+import { netMode, warmUp } from "../net/transport";
 import { sanitizeLoadout } from "../content/loadout";
 
 export class TitleScene implements Scene {
@@ -20,8 +20,8 @@ export class TitleScene implements Scene {
     CHASSIS.forEach((c, i) => {
       const lo = settings.slots.find((l) => l.chassis === c.id) ?? sanitizeLoadout({ chassis: c.id });
       const m = new MechModel(c, lo, PLAYER_COLORS[i]);
-      const x = (i - 1) * 6.5;
-      m.update({ x, y: 0, z: i === 1 ? 1 : -1, legYaw: -x * 0.06, torsoYaw: -x * 0.06, pitch: 0 }, 0, 0);
+      const x = (i - 1) * 6.5 * K;
+      m.update({ x, y: 0, z: (i === 1 ? 1 : -1) * K, legYaw: (-x * 0.06) / K, torsoYaw: (-x * 0.06) / K, pitch: 0 }, 0, 0);
       this.room.stage.add(m.root);
       this.models.push(m);
     });
@@ -64,6 +64,7 @@ export class TitleScene implements Scene {
     };
 
     const mode = netMode();
+    warmUp(); // open the signalling connection now, so the lobby and joins don't wait for it
     this.app.ui.append(
       h(
         "div",
@@ -105,7 +106,7 @@ export class TitleScene implements Scene {
             h("label", { class: "field" }, h("span", { class: "label" }, "Swap fire buttons"), swap),
           ),
         ),
-        h("div", { class: "status-line" }, h("span", { class: `lamp ${mode === "metered" ? "on" : "warn"}` }, mode === "metered" ? "Net online" : "Net local")),
+        h("div", { class: "status-line" }, h("span", { class: `lamp ${mode === "netlib" ? "on" : "warn"}` }, mode === "netlib" ? "Net online" : "Net local")),
       ),
     );
   }
@@ -114,8 +115,8 @@ export class TitleScene implements Scene {
     this.t += dt;
     const cam = this.room.camera;
     const a = this.t * 0.08;
-    cam.position.set(Math.sin(a) * 4, 7, 22 + Math.cos(a) * 2);
-    cam.lookAt(0, 4.5, 0);
+    cam.position.set(Math.sin(a) * 4 * K, 7 * K, (22 + Math.cos(a) * 2) * K);
+    cam.lookAt(0, 4.5 * K, 0);
     this.models.forEach((m, i) => {
       const p = m.root.position;
       const yaw = Math.sin(this.t * 0.4 + i * 2) * 0.35;

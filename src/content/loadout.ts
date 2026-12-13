@@ -2,11 +2,14 @@ import { GAME } from "./data";
 import { CHASSIS, chassis } from "./mechs";
 import { weaponOrNull, weaponsForClass } from "./weapons";
 
+/** bit (g - 1) set = the weapon fires when fire group g is active or everything fires (see docs/weapons.md#fire-groups) */
+const groupBit = (g: number): number => 1 << (g - 1);
+
 export interface Loadout {
   chassis: string;
   /** weapon id per mount (same order as chassis.mounts); null = empty */
   weapons: (string | null)[];
-  /** fire group per mount, 1..GAME.fireGroups */
+  /** fire group membership per mount: a bitmask, bit (g - 1) = group g. A weapon can belong to several. */
   groups: number[];
 }
 
@@ -15,7 +18,7 @@ export function defaultLoadout(chassisId: string): Loadout {
   return {
     chassis: c.id,
     weapons: c.mounts.map((m) => weaponsForClass(m.cls)[0]?.id ?? null),
-    groups: c.mounts.map((m) => m.group),
+    groups: c.mounts.map((m) => groupBit(m.group)),
   };
 }
 
@@ -29,9 +32,10 @@ export function sanitizeLoadout(raw: unknown): Loadout {
     const w = weaponOrNull(typeof id === "string" ? id : null);
     return w && w.cls === m.cls ? w.id : def.weapons[i];
   });
+  const maxMask = (1 << GAME.fireGroups) - 1;
   const groups = c.mounts.map((m, i) => {
     const g = Array.isArray(r.groups) ? r.groups[i] : undefined;
-    return Number.isInteger(g) && g! >= 1 && g! <= GAME.fireGroups ? g! : m.group;
+    return Number.isInteger(g) && g! >= 0 && g! <= maxMask ? g! : groupBit(m.group);
   });
   return { chassis: c.id, weapons, groups };
 }

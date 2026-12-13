@@ -3,7 +3,7 @@ import type { ChassisDef, V3 } from "../content/mechs";
 import { GAME } from "../content/data";
 import type { WeaponDef } from "../content/weapons";
 import { hashRand } from "../core/rng";
-import { F_RELOAD, groupBit, type InputCmd } from "../net/protocol";
+import { F_RELOAD, type InputCmd } from "../net/protocol";
 import { angleDiff, applySpread, dirFrom, mountMuzzle, normalize, type Pose } from "./kinematics";
 import type { WeaponState } from "./weaponState";
 
@@ -58,8 +58,8 @@ export function stepWeapons(
   for (let i = 0; i < weapons.length; i++) {
     const w = weapons[i];
     if (!w) continue;
-    const group = loadout.groups[i] ?? 1;
-    const trigger = (cmd.f & groupBit(group)) !== 0;
+    const groups = loadout.groups[i] ?? 1;
+    const trigger = (cmd.f & groups) !== 0;
     const n = w.step(dt, trigger, reload, w.hp <= 0);
     if (!n || !out) continue;
     const origin = mountMuzzle(c, i, pose);

@@ -1,10 +1,11 @@
 import { GAME } from "../content/data";
-import { buildMap, type MapDef } from "../content/maps";
+import { getMap, type MapDef } from "../content/world";
+import { DESTRUCTION } from "../content/data";
 import { chassis, PITCH_MAX, PITCH_MIN, type ChassisDef, type Component, type HpPart, type V3 } from "../content/mechs";
 import { falloff, weaponOrNull } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
 import { F_JUMP, type Fx, type GameMode, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type SnapMech, type Snapshot } from "../net/protocol";
-import { createKCC, createMechCollider, createWorld, Q_STATIC, RAPIER, removeChunk, type PhysWorld } from "./physics";
+import { createKCC, createMechCollider, createWorld, destroyPieces, hitPiece, Q_STATIC, RAPIER, type PhysWorld } from "./physics";
 import { stepMove, type MoveState, type Mover } from "./movement";
 import { DT, hitBoxes, lerpPose, normalize, pointBoxDist, rayBox, type HitBox, type Pose } from "./kinematics";
 import { WeaponState } from "./weaponState";
@@ -16,6 +17,7 @@ const REWIND_MAX = GAME.rewindMaxTicks;
 const HISTORY = REWIND_MAX + 4;
 const RESPAWN_TIME = GAME.respawnTime;
 const MAX_INPUT_CREDIT = 12;
+const BLEED = DESTRUCTION.bleed;
 
 interface SimMech {
   info: PlayerInfo;
@@ -34,6 +36,8 @@ interface SimMech {
   history: { tick: number; pose: Pose }[];
   kills: number;
   deaths: number;
+  /** total damage dealt this match: see HostSim.damage */
+  damageDealt: number;
   hm: [number, number][];
   bot: Bot | null;
 }
@@ -67,8 +71,12 @@ export class HostSim {
   phys: PhysWorld;
   mechs = new Map<number, SimMech>();
   projectiles: Projectile[] = [];
-  chunkHp: number[];
+  /** damage taken by shards that are still standing */
+  wear = new Map<number, number>();
   destroyed = new Set<number>();
+  /** structure id -> its pieces */
+  private structures = new Map<number, number[]>();
+  private supportedBy = new Map<number, Set<number>>();
   out: OutMsg[] = [];
   fx: { owner: number; fx: Fx }[] = [];
   timeLeft: number;
@@ -77,9 +85,19 @@ export class HostSim {
   private shots: Shot[] = [];
 
   constructor(public cfg: SimConfig) {
-    this.map = buildMap(cfg.map);
+    this.map = getMap(cfg.map);
     this.phys = createWorld(this.map);
-    this.chunkHp = this.map.chunks.map((c) => c.hp);
+    for (const p of this.map.pieces) {
+      if (p.ground) continue;
+      if (p.footing !== undefined && p.footing >= 0) {
+        const supported = this.supportedBy.get(p.footing) ?? new Set<number>();
+        supported.add(p.s);
+        this.supportedBy.set(p.footing, supported);
+      }
+      const list = this.structures.get(p.s);
+      if (list) list.push(p.id);
+      else this.structures.set(p.s, [p.id]);
+    }
     this.timeLeft = cfg.timeLimit;
   }
 
@@ -107,6 +125,7 @@ export class HostSim {
       history: [],
       kills: 0,
       deaths: 0,
+      damageDealt: 0,
       hm: [],
       bot: info.bot ? new Bot(info.id) : null,
     };
@@ -141,11 +160,11 @@ export class HostSim {
     for (const s of candidates) {
       let d = Infinity;
       for (const o of this.mechs.values()) {
-        if (o === m || !o.alive || o.st.y < -50) continue;
+        if (o === m || !o.alive || o.st.y < -150) continue;
         if (team !== null && o.info.team === team) continue;
         d = Math.min(d, Math.hypot(o.st.x - s.x, o.st.z - s.z));
       }
-      d += Math.random() * 15;
+      d += Math.random() * 40;
       if (d > bestD) {
         bestD = d;
         best = s;
@@ -153,7 +172,7 @@ export class HostSim {
     }
     const c = m.chassis;
     const yaw = Math.atan2(-best.x, -best.z);
-    m.st = { x: best.x, y: 1, z: best.z, legYaw: yaw, torsoYaw: yaw, vy: 0, grounded: false, jumpCd: 0 };
+    m.st = { x: best.x, y: this.groundY(best.x, best.z) + 3, z: best.z, legYaw: yaw, torsoYaw: yaw, vy: 0, grounded: false, jumpCd: 0 };
     m.pitch = 0;
     m.hp = { ...c.hp };
     m.alive = true;
@@ -163,8 +182,14 @@ export class HostSim {
       return w ? new WeaponState(w) : null;
     });
     m.mover.collider.setEnabled(true);
-    m.mover.collider.setTranslation({ x: m.st.x, y: m.st.y + 5, z: m.st.z });
+    m.mover.collider.setTranslation({ x: m.st.x, y: m.st.y + 12, z: m.st.z });
     m.history.length = 0;
+  }
+
+  /** ground surface height at a point: the real one, since the ground is ordinary pieces, not a formula */
+  private groundY(x: number, z: number): number {
+    const hit = this.phys.world.castRay(new RAPIER.Ray({ x, y: 300, z }, { x: 0, y: -1, z: 0 }), 700, true, undefined, Q_STATIC);
+    return hit ? 300 - hit.timeOfImpact : 0;
   }
 
   private pose(m: SimMech): Pose {
@@ -284,12 +309,11 @@ export class HostSim {
     const dmg = s.def.damage * falloff(s.def, best);
     if (target) this.damage(target, comp, dmg, shooter, s.def.id);
     else if (hit) {
-      const cid = this.phys.chunkByHandle.get(hit.collider.handle);
-      if (cid !== undefined) {
-        const p = add(s.origin, s.dir, best);
-        this.damageChunk(cid, dmg * (s.def.structureMul ?? 1), p);
-      }
+      const p = add(s.origin, s.dir, best);
+      const id = hitPiece(this.phys, hit.collider.handle);
+      if (id !== undefined) this.damagePiece(id, dmg * (s.def.structureMul ?? 1), p);
     }
+    this.flushDestroyed();
     return add(s.origin, s.dir, best);
   }
 
@@ -322,10 +346,11 @@ export class HostSim {
         const mul = falloff(p.def, p.travelled + best);
         if (target) this.damage(target, comp, p.def.damage * mul, owner, p.def.id);
         else if (hit) {
-          const cid = this.phys.chunkByHandle.get(hit.collider.handle);
-          if (cid !== undefined) this.damageChunk(cid, p.def.damage * mul * (p.def.structureMul ?? 1), at);
+          const id = hitPiece(this.phys, hit.collider.handle);
+          if (id !== undefined) this.damagePiece(id, p.def.damage * mul * (p.def.structureMul ?? 1), at);
         }
         if (p.def.splash) this.splash(at, p, owner, target, mul);
+        this.flushDestroyed();
         continue;
       }
       p.pos = add(p.pos, seg, 1);
@@ -350,12 +375,16 @@ export class HostSim {
       }
       if (bestD < r) this.damage(o, comp, p.def.damage * mul * 0.6 * (1 - bestD / r), owner, p.def.id);
     }
-    const dmg = p.def.damage * mul * (p.def.structureMul ?? 1);
-    for (const c of this.map.chunks) {
-      if (this.destroyed.has(c.id)) continue;
-      const d = Math.hypot(c.x - at[0], c.y - at[1], c.z - at[2]) - 1;
-      if (d < r) this.damageChunk(c.id, dmg * 0.7 * (1 - Math.max(0, d) / r), at);
-    }
+    const dmg = p.def.damage * mul * (p.def.structureMul ?? 1) * 0.7;
+    const hits: [number, number][] = [];
+    this.phys.world.intersectionsWithShape({ x: at[0], y: at[1], z: at[2] }, { x: 0, y: 0, z: 0, w: 1 }, new RAPIER.Ball(r), (col) => {
+      const id = this.phys.pieceByHandle.get(col.handle);
+      if (id === undefined) return true;
+      const point = col.projectPoint({ x: at[0], y: at[1], z: at[2] }, false)?.point;
+      if (point) hits.push([id, Math.hypot(point.x - at[0], point.y - at[1], point.z - at[2])]);
+      return true;
+    }, undefined, Q_STATIC);
+    for (const [id, d] of hits) this.damagePiece(id, dmg * (1 - Math.max(0, d) / r), at);
   }
 
   // ------------------------------------------------------------------- damage
@@ -364,8 +393,10 @@ export class HostSim {
     if (!t.alive || amount <= 0) return;
     if (attacker === t) return;
     if (attacker && this.cfg.mode === "tdm" && attacker.info.team === t.info.team) return;
-    const credit = (killed: boolean) => {
-      if (attacker && !attacker.bot) attacker.hm.push([Math.round(amount), killed ? 1 : 0]);
+    // credited damage is what was actually removed (clamped), not the raw hit: no overkill inflation
+    const credit = (applied: number, killed: boolean) => {
+      if (attacker) attacker.damageDealt += applied;
+      if (attacker && !attacker.bot) attacker.hm.push([Math.round(applied), killed ? 1 : 0]);
     };
     // the whole hit goes to the component that was hit. An arm has no HP: its weapon is its health.
     let part: HpPart;
@@ -373,15 +404,17 @@ export class HostSim {
       const i = t.chassis.mounts.findIndex((m) => m.comp === zone);
       const w = i >= 0 ? t.weapons[i] : null;
       if (w && w.hp > 0) {
+        const applied = Math.min(amount, w.hp);
         w.hp = Math.max(0, w.hp - amount);
-        credit(false);
+        credit(applied, false);
         return;
       }
       part = "torso"; // arm weapon already offline: nothing left to hit, the shot passes to the torso
     } else part = zone === "legs" && t.hp.legs > 0 ? "legs" : "torso";
+    const applied = Math.min(amount, t.hp[part]);
     t.hp[part] = Math.max(0, t.hp[part] - amount);
     const killed = part === "torso" && t.hp.torso <= 0;
-    credit(killed);
+    credit(applied, killed);
     if (t.hp[part] > 0) return;
     if (killed) this.kill(t, attacker, weaponId);
     else this.out.push({ to: null, msg: { t: "part", mech: t.info.id, comp: part } });
@@ -410,25 +443,87 @@ export class HostSim {
     } else if (attacker && attacker.kills >= limit) this.endMatch();
   }
 
-  private damageChunk(id: number, amount: number, at: V3): void {
-    if (this.destroyed.has(id)) return;
-    this.chunkHp[id] -= amount;
-    if (this.chunkHp[id] > 0) return;
-    const ids: number[] = [];
-    let cur = id;
-    while (cur >= 0 && !this.destroyed.has(cur)) {
-      this.destroyed.add(cur);
-      removeChunk(this.phys, cur);
-      ids.push(cur);
-      cur = this.map.chunks[cur].above;
+  /** destroyed this tick, sent as one message per impact */
+  private broken: number[] = [];
+  private pendingCuts = new Map<number, number>();
+  private brokenAt: V3 = [0, 0, 0];
+
+  private maxHp(id: number): number {
+    const p = this.map.pieces[id];
+    return DESTRUCTION.materials[p ? p.mat : "ground"]?.hp ?? 300;
+  }
+
+  /**
+   * `bleed`: a hit on a shard also wears its neighbours, by a share that grows with the damage of
+   * the shot, so a big weapon opens a wider fracture than a weak one chipping at one shard. The shard that
+   * was hit takes the full damage regardless. One hop only; false on the recursive call so it can't cascade.
+   */
+  private damagePiece(id: number, amount: number, at: V3, bleed = true): void {
+    if (this.destroyed.has(id) || amount <= 0) return;
+    const p = this.map.pieces[id];
+    const w = (this.wear.get(id) ?? 0) + amount * DESTRUCTION.damageScale;
+    if (w < this.maxHp(id)) this.wear.set(id, w);
+    else {
+      this.wear.delete(id);
+      if (p.ground) {
+        if (!this.phys.terrain.carve(id, at[0], at[2], w / this.maxHp(id), this.pendingCuts)) return;
+        if (this.broken.includes(id)) return;
+      } else this.destroyed.add(id);
+      this.broken.push(id);
+      this.brokenAt = at;
     }
-    this.out.push({ to: null, msg: { t: "destroy", ids, ox: r2(at[0]), oy: r2(at[1]), oz: r2(at[2]) } });
+    if (bleed) {
+      const share = amount * Math.min(BLEED.max, amount / BLEED.ref);
+      if (share > 0.05) for (const nb of p.nb) this.damagePiece(nb, share, at, false);
+    }
+  }
+
+  /** remove what broke, collapse what lost its support, tell every client */
+  private flushDestroyed(): void {
+    if (!this.broken.length) return;
+    const ids = this.broken;
+    this.broken = [];
+    const cuts = [...this.pendingCuts];
+    this.pendingCuts.clear();
+    // collapse: pieces of the touched structures no longer connected to a grounded piece
+    const touched = new Set<number>();
+    for (const id of ids) {
+      const p = this.map.pieces[id];
+      if (!p.ground) touched.add(p.s);
+      else for (const s of this.supportedBy.get(id) ?? []) touched.add(s);
+    }
+    for (const s of touched) {
+      const members = this.structures.get(s)!;
+      const held = new Set<number>();
+      const stack = members.filter((id) => {
+        const { footing } = this.map.pieces[id];
+        return footing !== undefined && !this.phys.terrain.excavated(footing) && !ids.includes(footing) && !this.destroyed.has(id);
+      });
+      for (const id of stack) held.add(id);
+      while (stack.length) {
+        const id = stack.pop()!;
+        for (const nb of this.map.pieces[id].nb) {
+          if (held.has(nb) || this.destroyed.has(nb)) continue;
+          held.add(nb);
+          stack.push(nb);
+        }
+      }
+      for (const id of members) {
+        if (held.has(id) || this.destroyed.has(id)) continue;
+        this.destroyed.add(id);
+        this.wear.delete(id);
+        ids.push(id);
+      }
+    }
+    destroyPieces(this.phys, ids, cuts);
+    const at = this.brokenAt;
+    this.out.push({ to: null, msg: { t: "destroy", ids, cuts, ox: r2(at[0]), oy: r2(at[1]), oz: r2(at[2]) } });
   }
 
   // ------------------------------------------------------------------ queries
 
   scores(): ScoreEntry[] {
-    return [...this.mechs.values()].map((m) => ({ id: m.info.id, kills: m.kills, deaths: m.deaths }));
+    return [...this.mechs.values()].map((m) => ({ id: m.info.id, kills: m.kills, deaths: m.deaths, damage: Math.round(m.damageDealt) }));
   }
 
   teamScores(): [number, number] {
@@ -532,6 +627,7 @@ export class HostSim {
       tick: this.tick,
       players,
       destroyed: [...this.destroyed],
+      cuts: [...this.phys.terrain.cuts],
       scores: this.scores(),
       you: id,
     };

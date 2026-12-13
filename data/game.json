@@ -2,8 +2,10 @@
   "fireGroups": 5,
   "respawnTime": 5,
   "minFalloff": 0.2,
-  "barrel": { "light": 1.2, "medium": 1.6, "heavy": 2.3 },
+  "mechScale": 2.5,
+  "gravity": 75,
+  "barrel": { "light": 3, "medium": 4, "heavy": 5.75 },
   "pitchDeg": { "min": -35, "max": 45 },
-  "converge": { "fullDeg": 3, "noneDeg": 10, "minDist": 4 },
+  "converge": { "fullDeg": 3, "noneDeg": 10, "minDist": 10 },
   "rewindMaxTicks": 36
 }

@@ -22,6 +22,7 @@
 | `docs/weapons.md` | `src/content/weapons.ts`, `src/sim/weaponState.ts`, `src/sim/shots.ts`, `src/render/Effects.ts`, `data/weapons.json` |
 | `docs/models.md` | `src/models/*`, `src/render/MechModel.ts` |
 | `docs/combat.md` | `src/sim/HostSim.ts`, `src/sim/shots.ts` (`weaponAim`), `src/scenes/GameScene.ts` |
+| `docs/destruction.md` | `scripts/bake/*`, `src/content/maps.ts`, `src/content/relief.ts`, `src/content/world.ts`, `src/sim/physics.ts`, destruction in `src/sim/HostSim.ts`, `src/render/MapRender.ts`, `src/render/Debris.ts`, `data/destruction.json` |
 | `docs/netcode.md` | `src/net/*`, `src/content/rooms.ts`, `src/core/session.ts`, lag compensation in `HostSim.ts` |
 | `docs/ui-design.md` | `src/game/Hud.ts`, `src/style.css`, `src/ui/*` |
 
@@ -30,12 +31,15 @@ Changing the wire format means changing `src/net/protocol.ts` and `src/net/codec
 ## Commands
 
 - `npm run typecheck` / `npm run build` (typechecks, then builds). Run both before finishing.
-- `npm run dev` starts Vite. Add `?net=local` to test multiplayer between tabs without a Metered key. `/models.html` is the model viewer.
+- `npm run bake` runs the map bake alone. You rarely need it: `dev` bakes on start and on every input change, `build` bakes first. Output goes to `src/generated/` (gitignored, never edit it). `typecheck` works without it.
+- `npm run dev` starts Vite. Add `?net=local` to test multiplayer between tabs without any network service. `/models.html` is the model viewer.
 - Throwaway scripts and test output go in the scratchpad, not in the repo.
 
 ## Conventions
 
 - `src/sim/` is shared by the host and the predicting client and must stay **deterministic**: no `Math.random`, no wall-clock time. Anything that affects shots, movement or weapon state is simulated in both places.
+- The bake (`scripts/bake/`) must stay deterministic too: seeded `rng`, no `Math.random`. Peers compare its hash on join. If you add a bake input, add it to `INPUTS` in `scripts/bake/plugin.ts`.
+- Destruction fragments are client-only and cosmetic: they must never block mechs or shots (collision groups in `src/sim/physics.ts`).
 - State the client predicts (movement, torso yaw, weapon state) travels in the snapshot's `me` part at full precision. Everything else may be quantized.
 - UI copy rules are in `docs/ui-design.md`: names, not descriptions; short uppercase nouns; no tutorial text in the main UI.
 - The repo has no commits yet. Don't commit unless asked.

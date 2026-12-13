@@ -6,7 +6,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bake": "node scripts/bake/run.mjs"
   },
   "keywords": [],
   "author": "",
@@ -15,6 +16,7 @@
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "@metered-ca/realtime": "^1.2.1",
+    "@poki/netlib": "^0.0.21",
     "three": "^0.187.0"
   },
   "devDependencies": {

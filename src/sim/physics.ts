@@ -1,7 +1,10 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Euler, Quaternion } from "three";
-import type { BoxDef, MapDef } from "../content/maps";
-import type { ChassisDef } from "../content/mechs";
+import type { BoxDef } from "../content/maps";
+import type { MapDef } from "../content/world";
+import { GAME } from "../content/data";
+import { MECH_SCALE, type ChassisDef } from "../content/mechs";
+import { Terrain, type GroundGeo, type PieceGeo } from "./ground";
 
 export { RAPIER };
 
@@ -17,11 +20,14 @@ export const G_DEBRIS = 0x2;
 export const G_MECH = 0x4;
 const groups = (member: number, filter: number) => ((member << 16) | filter) >>> 0;
 export const GROUPS_STATIC = groups(G_STATIC, 0xffff);
-export const GROUPS_DEBRIS = groups(G_DEBRIS, G_STATIC | G_DEBRIS);
-export const GROUPS_MECH = groups(G_MECH, G_STATIC | G_MECH);
+/** client-only fragments: rest on the world, get pushed by mechs, never block them or shots */
+export const GROUPS_DEBRIS = groups(G_DEBRIS, G_STATIC | G_DEBRIS | G_MECH);
+export const GROUPS_MECH = groups(G_MECH, G_STATIC | G_MECH | G_DEBRIS);
 /** query filters */
 export const Q_STATIC = groups(0xffff, G_STATIC);
 export const Q_STATIC_MECH = groups(0xffff, G_STATIC | G_MECH);
+/** character controller movement: mechs and the world, never debris */
+export const Q_MOVE = groups(G_MECH, G_STATIC | G_MECH);
 
 const tmpQ = new Quaternion();
 const tmpE = new Euler(0, 0, 0, "YXZ");
@@ -43,36 +49,67 @@ function boxCollider(world: RAPIER.World, b: BoxDef): RAPIER.Collider {
 
 export interface PhysWorld {
   world: RAPIER.World;
-  /** collider handle -> chunk id */
-  chunkByHandle: Map<number, number>;
-  chunkColliders: (RAPIER.Collider | null)[];
+  map: MapDef;
+  terrain: Terrain;
+  /** collider handle -> piece id */
+  pieceByHandle: Map<number, number>;
+  pieceColliders: (RAPIER.Collider | null)[];
 }
 
-export function createWorld(map: MapDef, destroyed: Iterable<number> = []): PhysWorld {
-  const world = new RAPIER.World({ x: 0, y: -30, z: 0 });
+export const terrainColliders = new WeakSet<RAPIER.Collider>();
+
+/** far enough below any ground piece (bedrock bottoms out well above this) that it is never seen */
+const ABYSS = -600;
+
+function meshCollider(world: RAPIER.World, g: PieceGeo): RAPIER.Collider {
+  const desc = RAPIER.ColliderDesc.trimesh(g.pos, g.idx, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setCollisionGroups(GROUPS_STATIC).setFriction(0.8);
+  return world.createCollider(desc);
+}
+
+export function createWorld(map: MapDef, destroyed: Iterable<number> = [], cuts: [number, number][] = []): PhysWorld {
+  const world = new RAPIER.World({ x: 0, y: -GAME.gravity, z: 0 });
   world.timestep = 1 / 60;
-  // ground
-  world.createCollider(
-    RAPIER.ColliderDesc.cuboid(map.half + 50, 1, map.half + 50).setTranslation(0, -1, 0).setCollisionGroups(GROUPS_STATIC),
-  );
-  for (const b of map.statics) boxCollider(world, b);
+  // last-resort catch-all: nothing should fall this far, since the ground bottoms out on indestructible bedrock
+  world.createCollider(RAPIER.ColliderDesc.cuboid(4000, 1, 4000).setTranslation(0, ABYSS, 0).setCollisionGroups(GROUPS_STATIC));
+  for (const b of map.walls) boxCollider(world, b);
+  const terrain = new Terrain(map.ground, cuts);
+  terrainColliders.add(meshCollider(world, terrain.geometry()));
+  const pw: PhysWorld = { world, map, terrain, pieceByHandle: new Map(), pieceColliders: [] };
   const dead = new Set(destroyed);
-  const chunkByHandle = new Map<number, number>();
-  const chunkColliders: (RAPIER.Collider | null)[] = map.chunks.map((c) => {
-    if (dead.has(c.id)) return null;
-    const col = boxCollider(world, c);
-    chunkByHandle.set(col.handle, c.id);
+  pw.pieceColliders = map.pieces.map((p) => {
+    if (dead.has(p.id)) return null;
+    const col = meshCollider(world, p.mesh ?? terrain.geometry(p.id));
+    if (p.ground) terrainColliders.add(col);
+    pw.pieceByHandle.set(col.handle, p.id);
     return col;
   });
-  return { world, chunkByHandle, chunkColliders };
+  world.step(); // scene queries only see colliders once the world has stepped
+  return pw;
 }
 
-export function removeChunk(pw: PhysWorld, id: number): void {
-  const c = pw.chunkColliders[id];
-  if (!c) return;
-  pw.chunkByHandle.delete(c.handle);
-  pw.world.removeCollider(c, false);
-  pw.chunkColliders[id] = null;
+export function destroyPieces(pw: PhysWorld, ids: Iterable<number>, cuts: [number, number][]) {
+  const dirty = pw.terrain.apply(cuts);
+  const surfaces = new Map<number, GroundGeo>();
+  for (const id of new Set([...ids, ...dirty])) {
+    const c = pw.pieceColliders[id];
+    if (!c || (pw.map.pieces[id].ground && !dirty.has(id))) continue;
+    pw.pieceByHandle.delete(c.handle);
+    pw.world.removeCollider(c, false);
+    pw.pieceColliders[id] = null;
+    if (!dirty.has(id)) continue;
+    const geo = pw.terrain.geometry(id);
+    surfaces.set(id, geo);
+    const col = meshCollider(pw.world, geo);
+    terrainColliders.add(col);
+    pw.pieceColliders[id] = col;
+    pw.pieceByHandle.set(col.handle, id);
+  }
+  return surfaces;
+}
+
+/** the piece id a ray/shot hit, if any: the ground is ordinary pieces too, so this needs nothing special */
+export function hitPiece(pw: PhysWorld, handle: number): number | undefined {
+  return pw.pieceByHandle.get(handle);
 }
 
 export function mechCapsule(c: ChassisDef) {
@@ -91,12 +128,14 @@ export function createMechCollider(world: RAPIER.World, c: ChassisDef, x: number
 }
 
 export function createKCC(world: RAPIER.World, c: ChassisDef): RAPIER.KinematicCharacterController {
-  const kcc = world.createCharacterController(0.05);
+  const k = MECH_SCALE; // tuned for 1× mechs
+  const kcc = world.createCharacterController(0.05 * k);
   kcc.setUp({ x: 0, y: 1, z: 0 });
-  kcc.enableAutostep(0.9, 0.4, false);
-  kcc.enableSnapToGround(0.7);
-  kcc.setMaxSlopeClimbAngle((50 * Math.PI) / 180);
-  kcc.setMinSlopeSlideAngle((60 * Math.PI) / 180);
+  // mechs are all-terrain: they step over ledges and climb steep hills that would stop a person
+  kcc.enableAutostep(1.6 * k, 0.4 * k, false);
+  kcc.enableSnapToGround(1.2 * k);
+  kcc.setMaxSlopeClimbAngle((72 * Math.PI) / 180);
+  kcc.setMinSlopeSlideAngle((80 * Math.PI) / 180);
   kcc.setSlideEnabled(true);
   void c;
   return kcc;

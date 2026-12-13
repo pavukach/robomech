@@ -21,7 +21,6 @@ function mechPiece(lo: Loadout): Showpiece {
     size: c.dims.height,
     center: c.dims.height * 0.55,
     setYaw: (y) => m.update({ x: 0, y: 0, z: 0, legYaw: y, torsoYaw: y, pitch: 0 }, 0, 0),
-    setOpacity: (a) => m.setOpacity(a),
     dispose: () => m.dispose(),
   };
 }
@@ -34,7 +33,6 @@ function weaponPiece(id: string): Showpiece {
     size: 4.2,
     center: 0,
     setYaw: (y) => (m.root.rotation.y = y),
-    setOpacity: (a) => m.setOpacity(a),
     dispose: () => m.dispose(),
   };
 }
@@ -109,15 +107,22 @@ export class HangarScene implements Scene {
             h("span", { class: "mount-name" }, m.name),
             h("button", { class: "btn weapon-btn", onclick: () => this.pickWeapon(i) }, w?.name ?? "—"),
             h(
-              "button",
-              {
-                class: "btn small grp",
-                onclick: () => {
-                  lo.groups[i] = (lo.groups[i] % GAME.fireGroups) + 1;
-                  this.commit(lo);
-                },
-              },
-              `G${lo.groups[i]}`,
+              "div",
+              { class: "grp-group" },
+              ...Array.from({ length: GAME.fireGroups }, (_, g) =>
+                h(
+                  "button",
+                  {
+                    class: `btn tiny grp ${lo.groups[i] & (1 << g) ? "on" : ""}`,
+                    title: `Fire group ${g + 1}`,
+                    onclick: () => {
+                      lo.groups[i] ^= 1 << g;
+                      this.commit(lo);
+                    },
+                  },
+                  String(g + 1),
+                ),
+              ),
             ),
           );
         }),

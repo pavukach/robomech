@@ -4,12 +4,12 @@ Code: `src/net/`, `src/sim/HostSim.ts`, `src/scenes/GameScene.ts`.
 
 ## Topology
 
-- **Star:** clients connect to the host only; the host's client is the source of truth.
+- **Star:** clients talk to the host only; the host's client is the source of truth. (Netlib also links clients to each other; those links stay unused.)
 - Two channels per link:
   - `rel`: reliable, ordered, JSON. Lobby, kills, hit markers, destruction, roster, match end.
   - `unrel`: unordered, no retransmits, binary (`src/net/codec.ts`). Inputs and snapshots.
 - The host's own player goes through an in-memory channel and the same codec, so it uses the same code path as remote players.
-- **Network modes:** *Metered* (WebRTC data channels, signalling by Metered, TURN relay as fallback) or *Local* (`BroadcastChannel` between tabs, for development: add `?net=local`).
+- **Network modes:** *Netlib* (default: [Poki netlib](https://github.com/poki/netlib) lobbies and signalling, WebRTC data channels, TURN relay as fallback) or *Local* (`BroadcastChannel` between tabs, for development: add `?net=local`). The *Metered* transport (`src/net/metered.ts`) is kept but not wired in.
 
 ## Host
 
@@ -22,6 +22,8 @@ Layout is documented at the top of `src/net/codec.ts`; change it and `src/net/pr
 - **Input:** movement, camera yaw and pitch, the aim point, the render tick for lag compensation, and a flag byte: bits 0–4 are the **fire groups to fire this tick** (the client already resolved toggles and mouse buttons), then reload and jump.
 - **Snapshot:** the recipient's own state (`me`) at full precision, since reconciliation replays inputs from it and even float32 rounding makes the character controller diverge: position, yaw, torso yaw, vertical speed, jump cooldown, every weapon's ammo, state, timers and durability. Other mechs are quantized: pose, alive flag, torso and legs HP, a bitmask of offline weapons, respawn timer. Shot effects for other players' tracers and projectiles.
 - **Hit markers** are a reliable message, not in the snapshot, so a lost snapshot can't drop them.
+- **Destruction** is reliable JSON: `destroy` carries broken ids, impact point and `cuts` (pairs of shared vertex id and absolute excavation depth in centimetres). Match init includes destroyed structure ids and all modified vertex depths. Fragments are local ([destruction.md](destruction.md)).
+- **Join** carries the bake hash; the host rejects a client whose baked maps differ, since piece ids would not match.
 
 ## Client
 
@@ -38,20 +40,26 @@ Inputs carry the client's render tick. The host rewinds the other mechs' hitboxe
 
 ## Rooms and signalling
 
-Code: `src/content/rooms.ts`, `src/core/session.ts`.
+Code: `src/content/rooms.ts`, `src/core/session.ts`, `src/net/transport.ts`, `src/net/netlib.ts`.
 
-- **Public rooms** are a fixed list shown in the lobby with no network traffic. The first pilot to open an empty one hosts it; if two claim it at once, the lower peer ID keeps it.
-- **Private rooms** are unlisted; join by a 5-character code.
-- **The signalling quota is the constraint** (Metered free plan: monthly message cap and a concurrent connection cap). Hence:
-  - Joining a public room first looks for a host; with none, the pilot hosts, and the status connection and the room join start in parallel.
-  - Public hosts publish status only when it changes, as a slow heartbeat, and in reply to a lobby query. Replies are coalesced.
-  - Clients ask "who is the host" only as a fallback.
-  - Game traffic never touches the quota; it runs over the data channels.
+- **One signalling connection** is opened on the title screen and kept: the lobby list, hosting and joining reuse it, so entering a room skips the handshake.
+- **Each room is a netlib lobby;** the host is the lobby's leader when a player joins. Netlib picks the room code.
+- **Fixed public rooms** (`rooms.ts`) are always listed. Entering one is a single atomic *join or create* on the server, matched by room id and bake hash: the first pilot creates the lobby and hosts it, everyone after joins it. A full one gets a second lobby.
+- **Custom rooms** are private (join by code) or **public** (listed after the fixed ones); that choice is made at creation. The host can change mode, map and limits in the room.
+- **The lobby list** comes from the server, filtered to the same bake hash. The host keeps its lobby's status (name, mode, map, host, in game) in the lobby's custom data, updated only on change; the player count is netlib's own.
+- **Local mode** has no server: hosts broadcast adverts over `BroadcastChannel`, and a fixed room goes to whoever answers first, with a lower-id tie-break.
 
 ## Limitations
 
 - Host leaves = room closes (no host migration).
 - The host is trusted; no anti-cheat.
 - Snapshots are full, not delta-compressed.
-- Signalling stays connected during matches (one connection per player, two for a public host).
+- Signalling stays connected during matches (one connection per player).
+- If the host leaves, netlib elects a new leader, but the room still closes for everyone.
 - No audio.
+
+## Decisions
+
+- **Netlib replaced Metered** for faster joins (one kept signalling connection, server-side atomic join-or-create) and a free lobby list, which made public custom rooms possible. The Metered code stays in `src/net/metered.ts`, unused.
+- **The host is the lobby leader when you join**, not whoever netlib elects later: without host migration, a new leader means the room is gone.
+- **Lobbies are filtered by bake hash**, so builds that would disagree on map pieces never meet. The join handshake checks it as well.

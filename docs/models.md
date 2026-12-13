@@ -1,6 +1,6 @@
 # Models
 
-Shapes: `src/models/`. Rig, animation, materials: `src/render/MechModel.ts`. Maps are not covered yet.
+Shapes: `src/models/`. Rig, animation, materials: `src/render/MechModel.ts`. Maps and their destruction: [destruction.md](destruction.md).
 
 ## Models as code
 
@@ -16,6 +16,10 @@ There are no asset files. Every mech and weapon is a function that places primit
 **Viewer:** `npm run dev`, open `/models.html`; edits hot-reload. Options in the query string, listed at the top of `viewer.ts` (`show=mechs|weapons|<chassis>`, `walk`, `pitch`, `dead`, `cam`, `zoom`, `w`).
 
 **Primitives:** `block` (box with taper, shift, chamfer), `band` (accent stripe around a block), `rod` (prism between two points: barrels, joints), `hull` (convex hull of points), `panel` (plate through four points). `mirror: true` adds the x-mirrored copy.
+
+## Scale
+
+Mechs are 10–20 m tall ([game-design.md](game-design.md#scale)). Model code is written at 1/`mechScale` of that (`data/game.json`): `designChassis()` gives it the chassis with every length divided by the scale, and `MechModel` scales the whole rig back up. So model numbers stay small and easy to tweak, while the sim, camera and effects use real metres. Weapon models are built the same way; the standalone `WeaponModel` (hangar) stays at design size.
 
 ## Style
 
@@ -41,7 +45,11 @@ Models are drawn around the gameplay data; they never set it.
 - **Bastion:** line mech. Broad chest, head sunk into it, vented backpack, pauldrons, heavy forearms, human legs.
 - **Goliath:** fortress. Wide hull with a sloped front plate, visor under a brow, chest turret socket, exhaust stacks, huge arm housings, thick legs.
 
-Animation is shared: walk cycle on top of the rest pose, bob, tucked legs when airborne, kneel and slump when dead. Arms and torso weapons pitch with the aim.
+## Animation
+
+Legs place their feet procedurally: wherever the animated foot would land, a two-bone IK reaches it to the actual ground there (a ray down from the foot), so mechs stand and walk on slopes and ledges without floating or sinking. With no ground to ask (menus, the hangar) they walk on a level floor.
+
+Animation is shared: walk cycle on top of the rest pose (the knee folds on the swing half of the stride, in either direction), bob, tucked legs when airborne, kneel and slump when dead. Arms and torso weapons pitch with the aim.
 
 ## Weapon models
 

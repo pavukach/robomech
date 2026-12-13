@@ -78,3 +78,35 @@ export const PITCH_MIN = (GAME.pitchDeg.min * Math.PI) / 180;
 export const PITCH_MAX = (GAME.pitchDeg.max * Math.PI) / 180;
 
 export const BARREL: Record<MountClass, number> = GAME.barrel;
+
+/** models are drawn at 1/MECH_SCALE of their real size and scaled up by the renderer */
+export const MECH_SCALE = GAME.mechScale;
+
+const designCache = new Map<string, ChassisDef>();
+
+/** the chassis with every length divided by MECH_SCALE: the space models are built and animated in */
+export function designChassis(c: ChassisDef): ChassisDef {
+  let d = designCache.get(c.id);
+  if (d) return d;
+  const k = 1 / MECH_SCALE;
+  const v = (a: V3): V3 => [a[0] * k, a[1] * k, a[2] * k];
+  const s = c.dims;
+  d = {
+    ...c,
+    dims: {
+      legH: s.legH * k,
+      legX: s.legX * k,
+      legBox: v(s.legBox),
+      torsoY: s.torsoY * k,
+      torso: v(s.torso),
+      armX: s.armX * k,
+      armY: s.armY * k,
+      arm: v(s.arm),
+      radius: s.radius * k,
+      height: s.height * k,
+    },
+    mounts: c.mounts.map((m) => ({ ...m, offset: v(m.offset) })),
+  };
+  designCache.set(c.id, d);
+  return d;
+}

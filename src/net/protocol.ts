@@ -7,8 +7,10 @@ export interface RoomSettings {
   mode: GameMode;
   map: string;
   maxPlayers: number;
-  /** fixed public room from content/rooms.ts (listed in the lobby, settings locked); custom rooms are private */
+  /** listed in the lobby browser */
   public: boolean;
+  /** id of the fixed public room (content/rooms.ts) this is; its settings are locked */
+  fixed?: string;
   scoreLimit: number;
   timeLimit: number; // seconds
 }
@@ -34,6 +36,8 @@ export interface ScoreEntry {
   id: number;
   kills: number;
   deaths: number;
+  /** total damage dealt this match (the actual HP/durability removed, not raw hit damage) */
+  damage: number;
 }
 
 export interface MatchInit {
@@ -44,6 +48,7 @@ export interface MatchInit {
   tick: number;
   players: PlayerInfo[];
   destroyed: number[];
+  cuts: [number, number][];
   scores: ScoreEntry[];
   you: number;
 }
@@ -80,7 +85,7 @@ export interface Snapshot {
 }
 
 export type ClientMsg =
-  | { t: "join"; name: string; loadout: Loadout }
+  | { t: "join"; name: string; loadout: Loadout; bake: string } // bake: BAKE_HASH, peers must share piece ids
   | { t: "ready"; v: boolean }
   | { t: "team"; v: 0 | 1 }
   | { t: "loadout"; loadout: Loadout }
@@ -95,7 +100,7 @@ export type HostMsg =
   | { t: "chat"; from: string; text: string }
   | { t: "start"; init: MatchInit }
   | { t: "kill"; killer: number; victim: number; weapon: string; scores: ScoreEntry[]; teamScores: [number, number] }
-  | { t: "destroy"; ids: number[]; ox: number; oy: number; oz: number }
+  | { t: "destroy"; ids: number[]; cuts: [number, number][]; ox: number; oy: number; oz: number }
   | { t: "part"; mech: number; comp: string }
   | { t: "hm"; v: [number, number][] } // hit markers for recipient: [damage, killed 0/1] (reliable)
   | { t: "roster"; players: PlayerInfo[]; scores: ScoreEntry[] }

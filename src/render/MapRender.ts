@@ -1,114 +1,264 @@
 import * as THREE from "three";
-import type { MapDef } from "../content/maps";
+import type { GroundDef, MapDef } from "../content/world";
+import { fragment, outerGeometry, type Terrain, type GroundGeo, type PieceGeo } from "../sim/ground";
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-
-function gridTexture(base: number): THREE.CanvasTexture {
+/** white hex grid on transparent, for the arena's force-field walls */
+function forceFieldTexture(): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = c.height = 256;
   const g = c.getContext("2d")!;
-  const col = new THREE.Color(base);
-  g.fillStyle = `#${col.getHexString()}`;
-  g.fillRect(0, 0, 256, 256);
-  // noise
-  for (let i = 0; i < 2500; i++) {
-    const v = Math.random() * 0.12 - 0.06;
-    const cc = col.clone().offsetHSL(0, 0, v);
-    g.fillStyle = `#${cc.getHexString()}`;
-    g.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
-  }
-  g.strokeStyle = `#${col.clone().offsetHSL(0, 0, -0.08).getHexString()}`;
-  g.lineWidth = 3;
-  g.strokeRect(0, 0, 256, 256);
+  g.clearRect(0, 0, 256, 256);
+  g.strokeStyle = "rgba(255,255,255,0.9)";
+  g.lineWidth = 2.5;
+  const r = 30;
+  const dx = r * 1.5;
+  const dy = r * Math.sqrt(3);
+  for (let row = -1; row < 256 / dy + 2; row++)
+    for (let col = -1; col < 256 / dx + 2; col++) {
+      const cx = col * dx;
+      const cy = row * dy + (col % 2 ? dy / 2 : 0);
+      g.beginPath();
+      for (let i = 0; i <= 6; i++) {
+        const a = (Math.PI / 3) * i;
+        const px = cx + Math.cos(a) * r;
+        const py = cy + Math.sin(a) * r;
+        i ? g.lineTo(px, py) : g.moveTo(px, py);
+      }
+      g.stroke();
+    }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
   return t;
 }
 
-export class MapRender {
+/** raster cells per render sector: a chunk breaking rebuilds only its sector's mesh */
+const SECTOR = 20;
+
+/** vertex colours: grass on gentle slopes, bare rock where steep, lighter up high, a little different per chunk */
+function colorize(g: GroundGeo, def: GroundDef, id: number): Float32Array {
+  const [surface, wall, bed] = def.colors.map((c) => new THREE.Color(c));
+  const out = new Float32Array(g.kind.length * 3);
+  const c = new THREE.Color();
+  const shade = 0.95 + (((id * 2654435761) >>> 0) % 1000) / 10000;
+  for (let i = 0; i < g.kind.length; i++) {
+    if (g.kind[i] === 0) {
+      const steep = THREE.MathUtils.smoothstep(g.slope[i], 0.4, 0.9);
+      c.copy(surface).lerp(bed, steep).multiplyScalar((0.88 + 0.24 * THREE.MathUtils.clamp(g.pos[i * 3 + 1] / 45, 0, 1)) * shade);
+    } else if (g.kind[i] === 1) c.copy(wall).multiplyScalar(0.85 * shade);
+    else c.copy(bed).multiplyScalar(0.5);
+    out[i * 3] = c.r;
+    out[i * 3 + 1] = c.g;
+    out[i * 3 + 2] = c.b;
+  }
+  return out;
+}
+
+export interface ColoredShard {
+  geo: PieceGeo;
+  col: Float32Array;
+}
+
+/** Merge terrain and architecture by sector. Only dirty sectors rebuild after an impact. */
+class ShardRender {
   group = new THREE.Group();
-  private chunks: THREE.InstancedMesh;
-  private zero = new THREE.Matrix4().makeScale(0, 0, 0);
-  private disposables: { dispose(): void }[] = [];
+  private mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true });
+  private chunks = new Map<number, ColoredShard & { sector: number }>();
+  private sectors = new Map<number, { ids: number[]; mesh: THREE.Mesh | null }>();
 
-  constructor(public map: MapDef, destroyed: Iterable<number>) {
-    const tex = gridTexture(map.ground);
-    tex.repeat.set((map.half * 2 + 100) / 8, (map.half * 2 + 100) / 8);
-    const groundMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(map.half * 2 + 100, map.half * 2 + 100), groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    this.group.add(ground);
-    this.disposables.push(tex, groundMat, ground.geometry);
-
-    const mats = new Map<number, THREE.MeshStandardMaterial>();
-    const mat = (c: number) => {
-      let m = mats.get(c);
-      if (!m) {
-        m = new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, metalness: 0.1 });
-        mats.set(c, m);
-        this.disposables.push(m);
+  constructor(private map: MapDef, dead: Set<number>, terrain: Terrain) {
+    const { ground: def, half } = map;
+    const fixed = terrain.geometry();
+    const staticMesh = this.mesh([fixed], [colorize(fixed, def, 0)]);
+    const outer = outerGeometry(def, half);
+    outer.slope.fill(0.2);
+    const outerMesh = this.mesh([outer], [colorize(outer, def, 1)]);
+    outerMesh.castShadow = false;
+    this.group.add(staticMesh, outerMesh);
+    const ns = Math.ceil(def.n / SECTOR);
+    for (const { id, mesh, x, z, color } of map.pieces) {
+      if (dead.has(id)) continue;
+      const sector = Math.floor((z - def.z0) / def.cell / SECTOR) * ns + Math.floor((x - def.x0) / def.cell / SECTOR);
+      if (mesh) {
+        const rgb = new THREE.Color(color);
+        const col = new Float32Array(mesh.pos.length);
+        for (let i = 0; i < col.length; i += 3) rgb.toArray(col, i);
+        this.chunks.set(id, { geo: mesh, col, sector });
+      } else {
+        const geo = terrain.geometry(id);
+        this.chunks.set(id, { geo, col: colorize(geo, def, id), sector });
       }
-      return m;
-    };
-    for (const b of map.statics) {
-      const m = new THREE.Mesh(BOX, mat(b.color));
-      m.position.set(b.x, b.y, b.z);
-      m.scale.set(b.hx * 2, b.hy * 2, b.hz * 2);
-      m.rotation.set(b.rx ?? 0, b.ry ?? 0, 0, "YXZ");
-      m.castShadow = true;
-      m.receiveShadow = true;
-      this.group.add(m);
+      const sec = this.sectors.get(sector);
+      if (sec) sec.ids.push(id);
+      else this.sectors.set(sector, { ids: [id], mesh: null });
     }
-
-    const chunkMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.05 });
-    this.disposables.push(chunkMat);
-    this.chunks = new THREE.InstancedMesh(BOX, chunkMat, Math.max(1, map.chunks.length));
-    this.chunks.castShadow = true;
-    this.chunks.receiveShadow = true;
-    const m4 = new THREE.Matrix4();
-    const col = new THREE.Color();
-    const dead = new Set(destroyed);
-    map.chunks.forEach((c, i) => {
-      m4.makeScale(c.hx * 2 * 0.985, c.hy * 2 * 0.985, c.hz * 2 * 0.985).setPosition(c.x, c.y, c.z);
-      this.chunks.setMatrixAt(i, dead.has(c.id) ? this.zero : m4);
-      this.chunks.setColorAt(i, col.setHex(c.color));
-    });
-    this.chunks.count = map.chunks.length;
-    this.chunks.instanceMatrix.needsUpdate = true;
-    this.group.add(this.chunks);
+    for (const k of this.sectors.keys()) this.rebuild(k);
   }
 
-  destroyChunk(id: number) {
-    this.chunks.setMatrixAt(id, this.zero);
-    this.chunks.instanceMatrix.needsUpdate = true;
-    this.chunks.computeBoundingSphere();
+  private mesh(geos: PieceGeo[], cols: Float32Array[]): THREE.Mesh {
+    let nv = 0;
+    let ni = 0;
+    for (const g of geos) {
+      nv += g.pos.length / 3;
+      ni += g.idx.length;
+    }
+    const pos = new Float32Array(nv * 3);
+    const col = new Float32Array(nv * 3);
+    const idx = new Uint32Array(ni);
+    let vo = 0;
+    let io = 0;
+    geos.forEach((g, k) => {
+      pos.set(g.pos, vo * 3);
+      col.set(cols[k], vo * 3);
+      for (let i = 0; i < g.idx.length; i++) idx[io + i] = g.idx[i] + vo;
+      vo += g.pos.length / 3;
+      io += g.idx.length;
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, this.mat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  }
+
+  private rebuild(sector: number) {
+    const sec = this.sectors.get(sector)!;
+    if (sec.mesh) {
+      sec.mesh.removeFromParent();
+      sec.mesh.geometry.dispose();
+      sec.mesh = null;
+    }
+    const ids = sec.ids = sec.ids.filter((id) => this.chunks.has(id));
+    if (!ids.length) return;
+    sec.mesh = this.mesh(ids.map((id) => this.chunks.get(id)!.geo), ids.map((id) => this.chunks.get(id)!.col));
+    this.group.add(sec.mesh);
+  }
+
+  remove(ids: number[], surfaces: Map<number, GroundGeo>): ColoredShard[] {
+    const dirty = new Set<number>();
+    const debris: ColoredShard[] = [];
+    const broken = new Set(ids);
+    for (const id of new Set([...ids, ...surfaces.keys()])) {
+      const piece = this.chunks.get(id);
+      if (!piece) continue;
+      dirty.add(piece.sector);
+      const next = surfaces.get(id);
+      if (next) {
+        const colors = colorize(next, this.map.ground, id);
+        if (broken.has(id)) {
+          const geo = fragment(piece.geo, next);
+          const col = new Float32Array(geo.pos.length);
+          col.set(piece.col);
+          col.set(colors, piece.col.length);
+          debris.push({ geo, col });
+        }
+        piece.geo = next;
+        piece.col = colors;
+      } else if (!this.map.pieces[id].ground) {
+        this.chunks.delete(id);
+        debris.push(piece);
+      }
+    }
+    for (const sector of dirty) this.rebuild(sector);
+    return debris;
   }
 
   dispose() {
     this.group.removeFromParent();
-    this.chunks.dispose();
+    this.mat.dispose();
+    this.group.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+  }
+}
+
+export class MapRender {
+  group = new THREE.Group();
+  private shards: ShardRender;
+  private disposables: { dispose(): void }[] = [];
+  private wallTexs: THREE.CanvasTexture[] = [];
+  private t = 0;
+
+  constructor(
+    public map: MapDef,
+    destroyed: Iterable<number>,
+    terrain: Terrain,
+  ) {
+    this.shards = new ShardRender(map, new Set(destroyed), terrain);
+    this.group.add(this.shards.group);
+    const fieldTex = forceFieldTexture();
+    this.disposables.push(fieldTex);
+    for (const b of map.walls) {
+      const tex = fieldTex.clone();
+      tex.needsUpdate = true;
+      tex.repeat.set(Math.max(2, Math.round((b.hx * 2) / 14)), Math.max(1, Math.round((b.hy * 2) / 14)));
+      this.wallTexs.push(tex);
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        color: 0x7fe0ff,
+        transparent: true,
+        opacity: 0.4,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+      });
+      this.disposables.push(tex, mat);
+      const mesh = new THREE.Mesh(BOX, mat);
+      mesh.position.set(b.x, b.y, b.z);
+      mesh.scale.set(b.hx * 2, b.hy * 2, b.hz * 2);
+      this.group.add(mesh);
+      // bright edge bands top and bottom, like a contained energy sheet
+      const edgeMat = new THREE.MeshBasicMaterial({ color: 0xd8f8ff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+      this.disposables.push(edgeMat);
+      for (const s of [-1, 1]) {
+        const edge = new THREE.Mesh(BOX, edgeMat);
+        edge.position.set(b.x, b.y + s * (b.hy - 0.15), b.z);
+        edge.scale.set(b.hx * 2 + 0.1, 0.3, b.hz * 2 + 0.1);
+        this.group.add(edge);
+      }
+    }
+
+  }
+
+  remove(ids: number[], surfaces: Map<number, GroundGeo>) {
+    return this.shards.remove(ids, surfaces);
+  }
+
+  /** scroll the force field's hex pattern slowly upward */
+  update(dt: number) {
+    this.t += dt;
+    for (const tex of this.wallTexs) tex.offset.y = -this.t * 0.05;
+  }
+
+  dispose() {
+    this.group.removeFromParent();
+    this.shards.dispose();
     for (const d of this.disposables) d.dispose();
   }
 }
 
+/** where the sun sits relative to the player (the shadow box follows them) */
+export const SUN_OFFSET = new THREE.Vector3(150, 300, 100);
+
 export function addLights(scene: THREE.Scene, map: MapDef): THREE.DirectionalLight {
   scene.background = new THREE.Color(map.sky);
-  scene.fog = new THREE.Fog(map.fog, 80, map.half * 3);
+  scene.fog = new THREE.Fog(map.fog, 200, map.half * 3);
   scene.add(new THREE.HemisphereLight(0xdde8ff, 0x3a3328, 1.1));
   const sun = new THREE.DirectionalLight(0xfff1dc, 2.2);
-  sun.position.set(60, 120, 40);
+  sun.position.copy(SUN_OFFSET);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  const s = 70;
+  sun.shadow.mapSize.set(4096, 4096);
+  const s = 170;
   sun.shadow.camera.left = -s;
   sun.shadow.camera.right = s;
   sun.shadow.camera.top = s;
   sun.shadow.camera.bottom = -s;
-  sun.shadow.camera.near = 10;
-  sun.shadow.camera.far = 320;
+  sun.shadow.camera.near = 20;
+  sun.shadow.camera.far = 900;
   sun.shadow.bias = -0.0004;
   scene.add(sun, sun.target);
   return sun;

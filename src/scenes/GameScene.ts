@@ -4,20 +4,21 @@ import { h, toast } from "../core/dom";
 import { session } from "../core/session";
 import { saveSettings, settings } from "../core/settings";
 import { GAME } from "../content/data";
-import { buildMap, type MapDef } from "../content/maps";
+import { getMap, type MapDef } from "../content/world";
 import { chassis, PITCH_MAX, PITCH_MIN, type ChassisDef, type HpPart, type V3 } from "../content/mechs";
 import { weaponOrNull } from "../content/weapons";
 import { F_GROUPS, F_JUMP, F_RELOAD, groupBit, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type Snapshot } from "../net/protocol";
 import type { RoomClient } from "../net/RoomClient";
 import { quantizeCmd } from "../net/codec";
-import { createKCC, createMechCollider, createWorld, GROUPS_DEBRIS, mechCapsule, Q_STATIC, Q_STATIC_MECH, RAPIER, removeChunk, type PhysWorld } from "../sim/physics";
+import { createKCC, createMechCollider, createWorld, destroyPieces, mechCapsule, Q_STATIC, Q_STATIC_MECH, RAPIER, type PhysWorld } from "../sim/physics";
 import { stepMove, type MoveState, type Mover } from "../sim/movement";
 import { angleDiff, dirFrom, DT, lerpAngle, lerpPose, mountMuzzle, wrapAngle, type Pose } from "../sim/kinematics";
 import { WeaponState } from "../sim/weaponState";
 import { projId, stepWeapons, weaponAim, type Shot } from "../sim/shots";
 import { MechModel, PLAYER_COLORS, TEAM_COLORS } from "../render/MechModel";
-import { addLights, MapRender } from "../render/MapRender";
+import { addLights, MapRender, SUN_OFFSET } from "../render/MapRender";
 import { Effects } from "../render/Effects";
+import { Debris } from "../render/Debris";
 import { Hud, type ScoreRow } from "../game/Hud";
 import { Input } from "../game/Input";
 
@@ -26,7 +27,6 @@ import { Input } from "../game/Input";
 const INTERP_MIN = 4;
 const INTERP_MAX = 20; // keep within the host's rewind window (HostSim REWIND_MAX)
 const EXTRAP_MAX = 6; // ticks of extrapolation when snapshots run dry
-const MAX_DEBRIS = 160;
 
 interface MechStatus {
   alive: boolean;
@@ -47,15 +47,9 @@ interface Remote {
   tag: HTMLElement;
 }
 
-interface Debris {
-  body: RAPIER.RigidBody;
-  mesh: THREE.Mesh;
-  life: number;
-}
-
 export class GameScene implements Scene {
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1200);
+  private camera = new THREE.PerspectiveCamera(70, 1, 0.5, 1600);
   private map: MapDef;
   private phys!: PhysWorld;
   private mapRender!: MapRender;
@@ -69,6 +63,8 @@ export class GameScene implements Scene {
   private status = new Map<number, MechStatus>();
   private scores = new Map<number, ScoreEntry>();
   private teamScores: [number, number] = [0, 0];
+  /** my own damage dealt: tracked live from hit markers so it updates the instant a shot lands, not just on a kill/roster sync */
+  private myDamage = 0;
   private snaps: Snapshot[] = [];
   private latestK = -1;
   private timeLeft = 0;
@@ -78,8 +74,8 @@ export class GameScene implements Scene {
   private myInfo!: PlayerInfo;
   private myChassis!: ChassisDef;
   private myModel!: MechModel;
-  /** fire groups switched on (bit g - 1); every group starts on */
-  private groupsOn = F_GROUPS;
+  /** the fire group LMB (or RMB, swapped) currently fires; 1..GAME.fireGroups, selected with the number keys */
+  private activeGroup = 1;
   private mover!: Mover;
   private st: MoveState = { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0 };
   private prevSt: MoveState = { ...this.st };
@@ -109,9 +105,7 @@ export class GameScene implements Scene {
   private net = "";
   private netPoll = 0;
 
-  private debris: Debris[] = [];
-  private debrisGeo = new THREE.BoxGeometry(1, 1, 1);
-  private debrisMat = new THREE.MeshStandardMaterial({ color: 0x8c7a62, roughness: 0.9 });
+  private debris!: Debris;
   private ended = false;
   private aimDist: number | null = null;
   private aimTarget: "enemy" | "friend" | null = null;
@@ -126,17 +120,19 @@ export class GameScene implements Scene {
     private client: RoomClient,
     private init: MatchInit,
   ) {
-    this.map = buildMap(init.map);
+    this.map = getMap(init.map);
     this.me = init.you;
   }
 
   async enter() {
     const init = this.init;
-    this.phys = createWorld(this.map, init.destroyed);
-    this.mapRender = new MapRender(this.map, init.destroyed);
+    this.phys = createWorld(this.map, init.destroyed, init.cuts);
+    this.mapRender = new MapRender(this.map, init.destroyed, this.phys.terrain);
     this.scene.add(this.mapRender.group);
     this.sun = addLights(this.scene, this.map);
     this.fx = new Effects(this.scene);
+    this.debris = new Debris(this.scene, this.phys.world);
+    this.fx.onExplosion = (p, r) => this.debris.push(p, r);
     this.hud = new Hud(this.app.ui);
     this.input = new Input(this.app.renderer.domElement);
     this.input.onLockChange = (locked) => {
@@ -150,12 +146,12 @@ export class GameScene implements Scene {
       }
       const n = /^(?:Digit|Numpad)(\d)$/.exec(code);
       if (down && n && this.input.locked && +n[1] >= 1 && +n[1] <= GAME.fireGroups) {
-        this.groupsOn ^= groupBit(+n[1]);
-        this.hud.setGroups(this.groupsOn);
+        this.activeGroup = +n[1];
+        this.hud.setActiveGroup(this.activeGroup);
       }
     };
 
-    for (const s of init.scores) this.scores.set(s.id, s);
+    this.syncScores(init.scores);
     this.setRoster(init.players);
     this.timeLeft = init.timeLimit;
 
@@ -173,7 +169,7 @@ export class GameScene implements Scene {
         void this.toTitle(session.practice);
       }),
     );
-    if (import.meta.env.DEV) (window as unknown as { __game: GameScene }).__game = this;
+    if (import.meta.env.DEV) Object.assign(window, { __game: this, __session: session });
     // pointer lock needs a user gesture; joiners arrive here from a network message, so show the menu
     this.showMenu(true);
     this.input.lock();
@@ -194,7 +190,7 @@ export class GameScene implements Scene {
     }
     for (const p of list) {
       this.players.set(p.id, p);
-      if (!this.scores.has(p.id)) this.scores.set(p.id, { id: p.id, kills: 0, deaths: 0 });
+      if (!this.scores.has(p.id)) this.scores.set(p.id, { id: p.id, kills: 0, deaths: 0, damage: 0 });
       if (p.id === this.me) {
         if (!this.myModel) this.setupSelf(p);
         continue;
@@ -242,7 +238,7 @@ export class GameScene implements Scene {
       this.myChassis,
       p.loadout.weapons.map((id) => weaponOrNull(id)?.name ?? null),
     );
-    this.hud.setGroups(this.groupsOn);
+    this.hud.setActiveGroup(this.activeGroup);
   }
 
   // --------------------------------------------------------------- messages
@@ -253,7 +249,7 @@ export class GameScene implements Scene {
         this.onSnapshot(msg);
         break;
       case "kill": {
-        for (const s of msg.scores) this.scores.set(s.id, s);
+        this.syncScores(msg.scores);
         this.teamScores = msg.teamScores;
         const killer = this.players.get(msg.killer);
         const victim = this.players.get(msg.victim);
@@ -264,24 +260,28 @@ export class GameScene implements Scene {
         const r = this.remotes.get(msg.victim);
         if (r) {
           const p = r.pose;
-          this.fx.explosion([p.x, p.y + r.chassis.dims.torsoY, p.z], 4, 0xff9a40);
+          this.fx.explosion([p.x, p.y + r.chassis.dims.torsoY, p.z], 10, 0xff9a40);
         } else if (msg.victim === this.me) {
-          this.fx.explosion([this.st.x, this.st.y + this.myChassis.dims.torsoY, this.st.z], 4, 0xff9a40);
+          this.fx.explosion([this.st.x, this.st.y + this.myChassis.dims.torsoY, this.st.z], 10, 0xff9a40);
         }
         this.refreshBoard();
         break;
       }
       case "destroy":
-        for (const id of msg.ids) this.destroyChunk(id, [msg.ox, msg.oy, msg.oz]);
+        this.destroyPieces(msg.ids, msg.cuts, [msg.ox, msg.oy, msg.oz]);
         break;
       case "hm":
-        for (const [, killed] of msg.v) this.hud.hit(!!killed);
+        for (const [dmg, killed] of msg.v) {
+          this.myDamage += dmg;
+          this.hud.damageDealt(dmg);
+          this.hud.hit(!!killed);
+        }
         break;
       case "part":
         if (msg.mech === this.me) this.hud.message(`${partName(msg.comp)} DESTROYED`, 2000);
         break;
       case "roster":
-        for (const s of msg.scores) this.scores.set(s.id, s);
+        this.syncScores(msg.scores);
         this.setRoster(msg.players);
         this.refreshBoard();
         break;
@@ -387,11 +387,12 @@ export class GameScene implements Scene {
 
   private onEnd(msg: Extract<HostMsg, { t: "end" }>) {
     this.ended = true;
-    for (const s of msg.scores) this.scores.set(s.id, s);
+    this.syncScores(msg.scores);
     this.teamScores = msg.teamScores;
     this.input.unlock();
     const rows = this.scoreRows();
     rows.sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    const badges = medals(rows);
     this.hud.overlay(
       h(
         "div",
@@ -399,48 +400,30 @@ export class GameScene implements Scene {
         h("div", { class: "label" }, "Match over"),
         h("h1", null, msg.winner),
         this.init.mode === "tdm" ? h("div", { class: "mono big" }, h("span", { class: "blue" }, `BLUE ${msg.teamScores[0]}`), " : ", h("span", { class: "red" }, `${msg.teamScores[1]} RED`)) : null,
+        badges.length
+          ? h(
+              "div",
+              { class: "medals" },
+              ...badges.map((b) => h("div", { class: "medal" }, h("span", { class: "label" }, b.label), h("b", null, esc(b.row.name)))),
+            )
+          : null,
         h(
           "table",
           { class: "results" },
-          h("tr", null, h("th", null, "Pilot"), h("th", null, "K"), h("th", null, "D")),
-          ...rows.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), h("td", null, r.kills), h("td", null, r.deaths))),
+          h("tr", null, h("th", null, "Pilot"), h("th", null, "K"), h("th", null, "D"), h("th", null, "DMG")),
+          ...rows.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), h("td", null, r.kills), h("td", null, r.deaths), h("td", null, r.damage))),
         ),
         h("span", { class: "lamp warn" }, "Returning to room"),
       ),
     );
   }
 
-  private destroyChunk(id: number, origin: V3) {
-    if (!this.phys.chunkColliders[id]) return;
-    removeChunk(this.phys, id);
-    this.mapRender.destroyChunk(id);
-    const c = this.map.chunks[id];
-    this.debrisMat.color.setHex(c.color);
-    for (let i = 0; i < 3; i++) {
-      if (this.debris.length >= MAX_DEBRIS) {
-        const old = this.debris.shift()!;
-        this.phys.world.removeRigidBody(old.body);
-        old.mesh.removeFromParent();
-      }
-      const s = 0.5 + Math.random() * 0.6;
-      const body = this.phys.world.createRigidBody(
-        RAPIER.RigidBodyDesc.dynamic().setTranslation(c.x + (Math.random() - 0.5) * 1.2, c.y + (Math.random() - 0.5) * 1.2, c.z + (Math.random() - 0.5) * 1.2),
-      );
-      this.phys.world.createCollider(RAPIER.ColliderDesc.cuboid(s / 2, s / 2, s / 2).setCollisionGroups(GROUPS_DEBRIS).setDensity(2), body);
-      const dx = c.x - origin[0];
-      const dy = c.y - origin[1];
-      const dz = c.z - origin[2];
-      const dl = Math.hypot(dx, dy, dz) || 1;
-      const k = 6 + Math.random() * 6;
-      body.setLinvel({ x: (dx / dl) * k + (Math.random() - 0.5) * 4, y: 3 + Math.random() * 6, z: (dz / dl) * k + (Math.random() - 0.5) * 4 }, true);
-      body.setAngvel({ x: Math.random() * 6 - 3, y: Math.random() * 6 - 3, z: Math.random() * 6 - 3 }, true);
-      const mesh = new THREE.Mesh(this.debrisGeo, new THREE.MeshStandardMaterial({ color: c.color, roughness: 0.9 }));
-      mesh.scale.setScalar(s);
-      mesh.castShadow = true;
-      this.scene.add(mesh);
-      this.debris.push({ body, mesh, life: 8 + Math.random() * 4 });
-    }
-    this.fx.flash([c.x, c.y, c.z], 0xd8c8a8, 1.6, 0.25);
+  private destroyPieces(ids: number[], cuts: [number, number][], origin: V3) {
+    const surfaces = destroyPieces(this.phys, ids, cuts);
+    const shards = this.mapRender.remove(ids, surfaces);
+    if (!shards.length) return;
+    this.debris.shards(shards, origin);
+    this.fx.flash(origin, 0xd8c8a8, 1.6, 0.25);
   }
 
   // ------------------------------------------------------------------- tick
@@ -485,9 +468,9 @@ export class GameScene implements Scene {
   private fixedTick() {
     const ax = this.input.axis();
     const btn = this.input.locked && !this.ended ? this.input.buttons : 0;
-    // one button fires the toggled groups, the other fires all of them (swappable in settings)
-    const [toggledBtn, allBtn] = settings.swapFire ? [2, 1] : [1, 2];
-    const fire = ((btn & toggledBtn ? this.groupsOn : 0) | (btn & allBtn ? F_GROUPS : 0)) & F_GROUPS;
+    // one button fires the active group, the other fires every group (swappable in settings)
+    const [activeBtn, allBtn] = settings.swapFire ? [2, 1] : [1, 2];
+    const fire = ((btn & activeBtn ? groupBit(this.activeGroup) : 0) | (btn & allBtn ? F_GROUPS : 0)) & F_GROUPS;
     const jump = this.input.consumeJump() ? F_JUMP : 0;
     const reload = this.input.consumeReload();
     // quantized exactly like the wire, so prediction matches what the host simulates
@@ -539,10 +522,17 @@ export class GameScene implements Scene {
     this.updateSelf(dt, alpha);
     this.updateCamera();
     this.fx.update(dt, (o, d, len, own) => this.ray(o, d, len, own));
-    this.updateDebris(dt);
+    this.debris.update(dt);
+    this.mapRender.update(dt);
     this.updateHud();
     this.app.renderer.render(this.scene, this.camera);
   }
+
+  /** ground height under a point, for the mechs' procedural foot placement */
+  private groundAt = (x: number, z: number, y: number): number => {
+    const hit = this.phys.world.castRay(new RAPIER.Ray({ x, y: y + 8, z }, { x: 0, y: -1, z: 0 }), 60, true, undefined, Q_STATIC);
+    return hit ? y + 8 - hit.timeOfImpact : y;
+  };
 
   private updateRemotes(dt: number) {
     const rt = this.renderTick();
@@ -592,7 +582,7 @@ export class GameScene implements Scene {
       const air = dt > 0 && Math.abs(pose.y - r.lastPos.y) / dt > 1.5;
       r.lastPos.set(pose.x, pose.y, pose.z);
       r.model.setState(alive, st?.off ?? 0);
-      r.model.update(pose, alive ? r.speed : 0, dt, alive && air);
+      r.model.update(pose, alive ? r.speed : 0, dt, alive && air, this.groundAt);
       const cap = mechCapsule(r.chassis);
       r.collider.setEnabled(alive);
       r.collider.setTranslation({ x: pose.x, y: pose.y + cap.centerY, z: pose.z });
@@ -601,10 +591,10 @@ export class GameScene implements Scene {
   }
 
   private placeTag(r: Remote, alive: boolean) {
-    const v = new THREE.Vector3(r.pose.x, r.pose.y + r.chassis.dims.height + 1.2, r.pose.z);
+    const v = new THREE.Vector3(r.pose.x, r.pose.y + r.chassis.dims.height + 3, r.pose.z);
     const dist = v.distanceTo(this.camera.position);
     v.project(this.camera);
-    if (!alive || v.z > 1 || dist > 160) {
+    if (!alive || v.z > 1 || dist > 400) {
       r.tag.style.display = "none";
       return;
     }
@@ -627,25 +617,25 @@ export class GameScene implements Scene {
     const pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, this.camPitch));
     this.myModel.setState(this.alive, this.weapons.reduce((mask, w, i) => (w && w.hp <= 0 ? mask | (1 << i) : mask), 0));
     this.mover.collider.setEnabled(this.alive);
-    this.myModel.update({ x, y, z, legYaw, torsoYaw: this.alive ? this.torsoRender : legYaw, pitch }, this.alive ? this.mySpeed : 0, dt, this.alive && !this.st.grounded && this.st.vy > -8);
-    this.sun.position.set(x + 60, y + 120, z + 40);
+    this.myModel.update({ x, y, z, legYaw, torsoYaw: this.alive ? this.torsoRender : legYaw, pitch }, this.alive ? this.mySpeed : 0, dt, this.alive && !this.st.grounded && this.st.vy > -8, this.groundAt);
+    this.sun.position.set(x + SUN_OFFSET.x, y + SUN_OFFSET.y, z + SUN_OFFSET.z);
     this.sun.target.position.set(x, y, z);
   }
 
   private updateCamera() {
     const c = this.myChassis;
     const root = this.myModel.root.position;
-    const pivot = new THREE.Vector3(root.x, root.y + c.dims.torsoY + c.dims.torso[1] + 2.2, root.z);
-    const dist = c.dims.height * 1.5 + 4;
+    const pivot = new THREE.Vector3(root.x, root.y + c.dims.torsoY + c.dims.torso[1] + 5.5, root.z);
+    const dist = c.dims.height * 1.5 + 10;
     const yaw = this.camYaw;
     const pitch = this.camPitch;
     const fwd = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     const right = new THREE.Vector3(-Math.cos(yaw), 0, Math.sin(yaw));
-    const shoulder = pivot.clone().addScaledVector(right, c.dims.torso[0] + c.dims.arm[0] * 2 + 0.6);
+    const shoulder = pivot.clone().addScaledVector(right, c.dims.torso[0] + c.dims.arm[0] * 2 + 1.5);
     // keep camera out of walls
     const back = fwd.clone().negate();
     const wall = this.phys.world.castRay(new RAPIER.Ray(shoulder, back), dist, true, undefined, Q_STATIC);
-    const d = wall ? Math.max(1.5, wall.timeOfImpact - 0.4) : dist;
+    const d = wall ? Math.max(4, wall.timeOfImpact - 1) : dist;
     const camPos = shoulder.clone().addScaledVector(back, d);
     this.camera.position.copy(camPos);
     this.camera.lookAt(camPos.clone().add(fwd));
@@ -688,23 +678,6 @@ export class GameScene implements Scene {
     );
   }
 
-  private updateDebris(dt: number) {
-    for (let i = this.debris.length - 1; i >= 0; i--) {
-      const d = this.debris[i];
-      d.life -= dt;
-      const p = d.body.translation();
-      const q = d.body.rotation();
-      d.mesh.position.set(p.x, p.y, p.z);
-      d.mesh.quaternion.set(q.x, q.y, q.z, q.w);
-      if (d.life <= 0 || p.y < -20) {
-        this.phys.world.removeRigidBody(d.body);
-        d.mesh.removeFromParent();
-        (d.mesh.material as THREE.Material).dispose();
-        this.debris.splice(i, 1);
-      }
-    }
-  }
-
   private updateHud() {
     const st = this.status.get(this.me);
     this.hud.updateWeapons(this.weapons, this.aimDist);
@@ -726,6 +699,7 @@ export class GameScene implements Scene {
       const top = Math.max(0, ...[...this.scores.values()].map((s) => s.kills));
       score = `<small>K</small><span>${mine}</span><small>TOP</small><span>${top}</span><small>/${this.init.scoreLimit}</small>`;
     }
+    score += `<small>DMG</small><span>${Math.round(this.myDamage)}</span>`;
     this.hud.setTop(`<div class="mode">${this.init.mode.toUpperCase()}</div><div class="score">${score}</div><div class="time">${timer}</div>${this.net}`);
   }
 
@@ -745,11 +719,19 @@ export class GameScene implements Scene {
     });
   }
 
+  /** merge in fresh scores from the host, and resync our live damage counter in case a hit marker was lost */
+  private syncScores(list: ScoreEntry[]) {
+    for (const s of list) this.scores.set(s.id, s);
+    const mine = this.scores.get(this.me);
+    if (mine) this.myDamage = mine.damage;
+  }
+
   private scoreRows(): ScoreRow[] {
     return [...this.players.values()].map((p) => ({
       name: p.name,
       kills: this.scores.get(p.id)?.kills ?? 0,
       deaths: this.scores.get(p.id)?.deaths ?? 0,
+      damage: this.scores.get(p.id)?.damage ?? 0,
       team: p.team,
       me: p.id === this.me,
       chassis: chassis(p.loadout.chassis).name,
@@ -788,8 +770,8 @@ export class GameScene implements Scene {
           ...[
             ["WASD", "Move"],
             ["Mouse", "Aim"],
-            ["LMB / RMB", settings.swapFire ? "Fire all / toggled" : "Fire toggled / all"],
-            ["1–5", "Toggle group"],
+            ["LMB / RMB", settings.swapFire ? "Fire all / active group" : "Fire active group / all"],
+            ["1–5", "Select active group"],
             ["R", "Reload"],
             ...(this.myChassis?.ability ? [["Space", this.myChassis.ability.name]] : []),
             ["Tab", "Scores"],
@@ -848,9 +830,7 @@ export class GameScene implements Scene {
     this.mapRender.dispose();
     this.myModel?.dispose();
     for (const r of this.remotes.values()) r.model.dispose();
-    for (const d of this.debris) (d.mesh.material as THREE.Material).dispose();
-    this.debrisGeo.dispose();
-    this.debrisMat.dispose();
+    this.debris.dispose();
     this.phys.world.free();
   }
 }
@@ -865,5 +845,19 @@ function esc(s: string) {
 
 function partName(c: string) {
   return ({ legs: "LEGS", torso: "TORSO" } as Record<string, string>)[c] ?? c;
+}
+
+/** end-of-match callouts: the best in a few simple categories, skipped if nobody earned them (e.g. a 0-0 draw) */
+function medals(rows: ScoreRow[]): { label: string; row: ScoreRow }[] {
+  const best = (f: (r: ScoreRow) => number) => rows.reduce((a, b) => (f(b) > f(a) ? b : a), rows[0]);
+  const out: { label: string; row: ScoreRow }[] = [];
+  const add = (label: string, f: (r: ScoreRow) => number) => {
+    const row = best(f);
+    if (f(row) > 0) out.push({ label, row });
+  };
+  add("TOP DAMAGE", (r) => r.damage);
+  add("TOP KILLS", (r) => r.kills);
+  add("BEST K/D", (r) => (r.deaths ? r.kills / r.deaths : r.kills));
+  return out;
 }
 

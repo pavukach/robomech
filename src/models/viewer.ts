@@ -5,7 +5,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { CHASSIS, chassis } from "../content/mechs";
+import { CHASSIS, chassis, MECH_SCALE as K } from "../content/mechs";
 import { WEAPONS, weaponsForClass, type MountClass } from "../content/weapons";
 import { MechModel, PLAYER_COLORS, WeaponModel } from "../render/MechModel";
 import { Showroom } from "../render/Showroom";
@@ -64,14 +64,14 @@ if (show === "weapons") {
   ids.forEach((id, i) => {
     const c = chassis(id);
     const m = new MechModel(c, loadoutFor(id), PLAYER_COLORS[i]);
-    m.root.userData.x = (i - (ids.length - 1) / 2) * 7.5;
+    m.root.userData.x = (i - (ids.length - 1) / 2) * 11 * K;
     m.setState(!dead);
     room.stage.add(m.root);
     mechs.push(m);
   });
   label.textContent = ids.map((id) => `${id}: ${loadoutFor(id).weapons.join(", ")}`).join("\n");
-  size = ids.length > 1 ? 13 : 7;
-  centreY = ids.length > 1 ? 3.2 : 3.6;
+  size = (ids.length > 1 ? 18 : 7) * K;
+  centreY = (ids.length > 1 ? 3.2 : 3.6) * K;
 }
 
 const dist = (size * 1.6) / zoom;
@@ -92,7 +92,7 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   for (const m of mechs) {
-    const speed = walk ? 8 : 0;
+    const speed = walk ? 20 : 0;
     m.update({ x: m.root.userData.x, y: 0, z: 0, legYaw: yaw, torsoYaw: yaw, pitch }, speed, dead ? 0.5 : dt);
   }
   controls.update();

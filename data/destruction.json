@@ -1,0 +1,24 @@
+{
+  "damageScale": 3,
+  "pieceMax": 6,
+  "materials": {
+    "concrete": { "hp": 900 },
+    "rock": { "hp": 1400, "pieceMax": 10 },
+    "crate": { "hp": 400 },
+    "wood": { "hp": 500, "pieceMax": 12 },
+    "ground": { "hp": 300 }
+  },
+  "terrain": {
+    "tile": 7,
+    "cell": 3,
+    "crater": { "depth": 1.8, "maxDepth": 5, "radius": 8 },
+    "bedrock": -30,
+    "margin": 420,
+    "outerCell": 18,
+    "flatMargin": 10,
+    "blend": 25,
+    "spawnFlat": 20
+  },
+  "bleed": { "ref": 600, "max": 0.6 },
+  "debris": { "life": 5, "fade": 1.5, "max": 500, "speed": 18, "push": 22 }
+}
