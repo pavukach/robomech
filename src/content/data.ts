@@ -11,6 +11,8 @@ export interface GameData {
   respawnTime: number;
   /** default damage multiplier at max range */
   minFalloff: number;
+  /** speed multiplier while slowed (IC-S) */
+  slowMul: number;
   /** mech models are drawn at this fraction of their real size and scaled up (docs/models.md) */
   mechScale: number;
   /** downward acceleration (m/s²) for mechs and debris */

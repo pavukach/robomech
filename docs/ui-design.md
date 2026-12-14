@@ -1,6 +1,6 @@
 # UI design
 
-Code: `src/game/Hud.ts`, `src/style.css`, `src/ui/`.
+Code: `src/game/Hud.ts`, `src/game/TouchControls.ts`, `src/style.css`, `src/ui/`.
 
 ## Direction: the cockpit
 
@@ -47,13 +47,15 @@ Colour carries meaning. Don't use a status colour for decoration.
 
 ## Selection carousel
 
-Picking a mech or weapon opens a full-screen overlay:
+Picking a preset, mech or weapon opens a full-screen overlay:
 - **Centre:** the candidate model, which auto-spins. Dragging rotates it; auto-spin resumes after a pause. The hangar turntable behaves the same.
 - **Sides:** the previous and next options, fully opaque, smaller and set back, with arrow buttons beside them.
 - **Below:** the stats panel, showing values, the difference from the equipped item and comparison bars. Weapons also get a damage-over-distance chart: the equipped weapon is a dashed line, and the optimal and max ranges are marked.
   - Weapon stats are the numbers from `data/weapons.json` plus the derived DPS values; chassis stats include both turn rates.
   - The chart draws the weapon's real falloff shape; `OPT` and `MAX` markers merge when they coincide.
-- **Bottom:** a row of name chips, plus Cancel and Equip.
+- **Bottom:** a row of name chips, plus Cancel and Equip. An item that does not fit (a shield on a hardpoint without room) can be looked at but not picked: its chip is dimmed, `INCOMPATIBLE` shows and Equip is disabled.
+- **Stats show only what the item has.** A shield has no damage row, a passive has just its bonus and durability; comparison rows come from the item on show.
+- **Presets** use the same carousel: the whole mech with its weapons on show, stats for armour, speed, total DPS and hardpoints, the weapon list as a fact. The hangar's preset row opens it, and so does the redeploy panel.
 
 ## HUD
 
@@ -69,12 +71,27 @@ Picking a mech or weapon opens a full-screen overlay:
   - The **cross** (thin cross gap) is where the weapons point. It turns red over an enemy and blue over a friend, moves away from the dot while the torso turns, and sits on it when aligned. At the screen edge it is clamped.
   - The range finder sits under the cross as a neutral monospace readout in metres.
 - **Legs compass:** the torso is fixed up; the legs rotate; a small amber square on the ring marks the camera heading (the same dot).
-- **Ability:** the ability name plus a small cooldown bar in the Status MFD header. The bar is yellow while recharging and green when ready.
+- **Ability:** the ability name plus a small cooldown bar in the Status MFD header. The bar is yellow while recharging and green when ready. A toggle that is on (rolled up, second set out) shows the name in amber. Weapons that are not out (retracted or stowed) are dimmed on the list and the diagram and show `STOWED`.
 - **Top strip:** a segmented readout of mode, score, **your damage dealt this match** and time. Damage updates the instant a hit lands, same as the hit marker, so you can see it climb live, not just at the scoreboard or match end.
 - **Kill feed:** monospace lines at the top right.
-- **Scoreboard (Tab):** pilot, mech, kills, deaths, damage dealt.
+- **Scoreboard (Tab):** pilot, mech, score (raid), kills, deaths, damage dealt. NPC tanks carry a name-and-health tag, pilots a name tag.
 - **Match over:** winner, then up to three **callouts** (top damage, top kills, best K/D — only shown if someone actually earned them) above the full results table. Terse labelled readouts, not icons or coloured badges, to match the rest of the HUD.
-- **Messages:** short boxed uppercase lines. Death uses a red-bordered box.
+- **Redeploy panel:** when destroyed, a panel replaces the cross: the timer (`REDEPLOY n`, then `READY`), the selected preset with `CHANGE` (opens the preset carousel) and `DEPLOY`, locked until the timer is out. The panel also keeps clicks from grabbing the mouse.
+- **Effects strip** above the console: `SLOW`, `MARKED`. A barrier shows as a bubble round the mech and its ammo on the weapon list; stowed and retracted weapons read `STOWED`.
+- **Messages:** short boxed uppercase lines. Points earned show as `+50 TANK`, `+15 SCRAP`. Death uses a red-bordered box.
+
+## Touch
+
+Code: `src/game/TouchControls.ts`, `src/core/touch.ts`, the `html[data-touch]` rules in `src/style.css`. Touch mode is on for a coarse primary pointer, or with `?touch` on desktop.
+
+- **Landscape only.** The first tap goes fullscreen and locks landscape where the browser allows it. Elsewhere (iOS) a `ROTATE DEVICE` cover hides the game in portrait.
+- **Controls** (same switch styling as the rest of the HUD, amber when held):
+  - Left side: a floating move stick, anchored where the thumb lands.
+  - Right side: drag anywhere to look.
+  - Bottom right: `FIRE` (active group), `ALL` (every group), the ability, `R` reload. Swap fire in the menu swaps the labels.
+  - Left edge: fire group buttons `1`–`5`. Top left: `MENU` and `SCORES` (toggle).
+- **No pointer lock.** "Playing" is a flag; the menu (Deploy / Resume) is the gesture that sets it. The menu hides the key list.
+- **Compact HUD:** the console is shrunk and centred between the controls; the top strip, feed and scoreboard are scaled down.
 
 ## Copy rules
 
@@ -88,3 +105,5 @@ Picking a mech or weapon opens a full-screen overlay:
 ## Decisions
 
 - **"A scoring display, combined with medals or something simpler"** was read as: keep the cockpit's own language (terse labelled readouts) rather than importing another game's medal cards, which would clash with "avoid decorative animation" and "prefer lamps to badges". The result is a live damage readout (progress, visible the whole match) plus a handful of end-of-match callouts in the same style as everything else.
+
+- **Mobile:** touch controls use the same input path as the keyboard (movement axis, look delta, button bits, `Digit`/`Tab` keys), so the sim and wire format are untouched. Orientation is locked from JS where possible and otherwise covered by a rotate prompt, since iOS cannot lock it. Menus on short screens are only shrunk to fit, not redesigned.

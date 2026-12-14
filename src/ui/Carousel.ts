@@ -19,6 +19,8 @@ export interface CarouselItem<T> {
   stats: Record<string, number | null>;
   /** non-numeric facts */
   facts?: [string, string][];
+  /** can be looked at but not picked: the reason, e.g. "Incompatible" */
+  disabled?: string;
 }
 
 /** A 3D model shown in the carousel. */
@@ -40,7 +42,7 @@ export interface CarouselOpts<T> {
   stats: StatDef[];
   build: (v: T) => Showpiece;
   /** optional extra graphic in the stats panel (candidate, equipped) */
-  chart?: (v: T, equipped: T | null) => Element;
+  chart?: (v: T, equipped: T | null) => Element | null;
   onPick: (v: T) => void;
   onClose?: () => void;
 }
@@ -58,7 +60,7 @@ export function statTable(defs: StatDef[], cur: Record<string, number | null>, r
       const fmt = d.fmt ?? fmtDefault;
       const vv = v ?? 0;
       const rr = r ?? vv;
-      const delta = ref ? vv - (r ?? 0) : 0;
+      const delta = ref && r !== null && v !== null ? vv - r : 0;
       const improves = d.better === "high" ? delta > 0 : delta < 0;
       const diffCls = Math.abs(delta) < 1e-6 ? "" : improves ? "up" : "down";
       const pct = (x: number) => `${Math.max(0, Math.min(100, (x / d.max) * 100))}%`;
@@ -106,6 +108,7 @@ export class CarouselOverlay<T> {
   private headEl = h("div", { class: "car-head" });
   private statsEl = h("div", { class: "car-stats panel" });
   private stripEl = h("div", { class: "car-strip" });
+  private pickBtn = h("button", { class: "btn primary", onclick: () => this.pick() }, "Equip");
   private closed = false;
   private onKey = (e: KeyboardEvent) => {
     if (e.key === "ArrowLeft" || e.key === "a") this.go(-1);
@@ -139,7 +142,7 @@ export class CarouselOverlay<T> {
         { class: "car-foot" },
         this.stripEl,
         h("button", { class: "btn", onclick: () => this.close() }, "Cancel"),
-        h("button", { class: "btn primary", onclick: () => this.pick() }, "Equip"),
+        this.pickBtn,
       ),
     );
     parent.append(this.el);
@@ -202,22 +205,27 @@ export class CarouselOverlay<T> {
     this.headEl.replaceChildren(
       h("b", null, it.name),
       it.tag ? h("span", { class: `badge ${it.tag.cls}` }, it.tag.text) : h("span", null),
-      isEq ? h("span", { class: "lamp on" }, "Equipped") : h("span", null),
+      isEq ? h("span", { class: "lamp on" }, "Equipped") : it.disabled ? h("span", { class: "lamp warn" }, it.disabled) : h("span", null),
       h("span", { class: "car-count mono" }, `${this.idx + 1}/${this.o.items.length}`),
     );
     const ref = eq && !isEq ? eq.stats : null;
-    const half = Math.ceil(this.o.stats.length / 2);
-    const left = h("div", null, statTable(this.o.stats.slice(0, half), it.stats, ref));
+    this.pickBtn.disabled = !!it.disabled;
+    this.pickBtn.textContent = it.disabled ?? "Equip";
+    // only the stats this item has: a shield has no damage row to compare
+    const defs = this.o.stats.filter((d) => it.stats[d.key] !== null && it.stats[d.key] !== undefined);
+    const half = Math.ceil(defs.length / 2);
+    const chart = this.o.chart?.(it.value, eq?.value ?? null) ?? null;
+    const left = h("div", null, statTable(defs.slice(0, half), it.stats, ref));
     if (it.facts?.length) left.append(h("div", { class: "facts" }, ...it.facts.map(([k, v]) => h("div", null, h("span", { class: "stat-label" }, k), h("span", null, v)))));
-    const cols = h("div", { class: `car-stats-cols ${this.o.chart ? "with-chart" : ""}` }, left, statTable(this.o.stats.slice(half), it.stats, ref));
-    if (this.o.chart) cols.append(h("div", { class: "chart" }, h("div", { class: "stat-label" }, "Damage / distance m"), this.o.chart(it.value, eq?.value ?? null) as unknown as Node));
+    const cols = h("div", { class: `car-stats-cols ${chart ? "with-chart" : ""}` }, left, statTable(defs.slice(half), it.stats, ref));
+    if (chart) cols.append(h("div", { class: "chart" }, h("div", { class: "stat-label" }, "Damage / distance m"), chart as unknown as Node));
     this.statsEl.replaceChildren(cols);
     this.stripEl.replaceChildren(
       ...this.o.items.map((x, i) =>
         h(
           "button",
           {
-            class: `chip ${i === this.idx ? "sel" : ""} ${eq && x.name === eq.name ? "eq" : ""}`,
+            class: `chip ${i === this.idx ? "sel" : ""} ${eq && x.name === eq.name ? "eq" : ""} ${x.disabled ? "dis" : ""}`,
             onclick: () => {
               const d = i - this.idx;
               if (d) this.go(d);
@@ -237,7 +245,9 @@ export class CarouselOverlay<T> {
   }
 
   private pick() {
-    const v = this.at(this.idx).value;
+    const it = this.at(this.idx);
+    if (it.disabled) return;
+    const v = it.value;
     this.teardown();
     this.o.onPick(v);
   }

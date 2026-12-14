@@ -2,15 +2,19 @@ import { GAME } from "../content/data";
 import { getMap, type MapDef } from "../content/world";
 import { DESTRUCTION } from "../content/data";
 import { chassis, PITCH_MAX, PITCH_MIN, type ChassisDef, type Component, type HpPart, type V3 } from "../content/mechs";
-import { falloff, weaponOrNull } from "../content/weapons";
+import { falloff, weaponOrNull, type WeaponDef } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
 import { F_JUMP, type Fx, type GameMode, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type SnapMech, type Snapshot } from "../net/protocol";
 import { createKCC, createMechCollider, createWorld, destroyPieces, hitPiece, Q_STATIC, RAPIER, type PhysWorld } from "./physics";
 import { stepMove, type MoveState, type Mover } from "./movement";
-import { DT, hitBoxes, lerpPose, normalize, pointBoxDist, rayBox, type HitBox, type Pose } from "./kinematics";
-import { WeaponState } from "./weaponState";
+import { DT, hitBoxes, lerpPose, normalize, pointBoxDist, rayBox, type Cover, type HitBox, type Pose } from "./kinematics";
+import { WeaponState, WState } from "./weaponState";
+import { barrier, mods } from "./passives";
 import { stepWeapons, type Shot } from "./shots";
 import { Bot } from "./Bot";
+import { Raid, type Npc } from "./Raid";
+import { RAID } from "../content/npcs";
+import { sanitizeLoadout } from "../content/loadout";
 
 /** max lag compensation in ticks (600 ms): client interp delay (≤ 20 ticks) + upstream latency */
 const REWIND_MAX = GAME.rewindMaxTicks;
@@ -39,7 +43,11 @@ interface SimMech {
   /** total damage dealt this match: see HostSim.damage */
   damageDealt: number;
   hm: [number, number][];
+  /** raid mode points: NPC and pilot kills, scrap */
+  score: number;
   bot: Bot | null;
+  /** LKR mark: the attacker whose damage to this mech is multiplied, for how long */
+  mark: { by: number; t: number; mul: number } | null;
 }
 
 interface Projectile {
@@ -82,6 +90,7 @@ export class HostSim {
   timeLeft: number;
   ended = false;
   private boxes: HitBox[] = [];
+  raid: Raid | null = null;
   private shots: Shot[] = [];
 
   constructor(public cfg: SimConfig) {
@@ -99,6 +108,7 @@ export class HostSim {
       else this.structures.set(p.s, [p.id]);
     }
     this.timeLeft = cfg.timeLimit;
+    if (cfg.mode === "raid") this.raid = new Raid(this);
   }
 
   // ------------------------------------------------------------------ players
@@ -113,7 +123,7 @@ export class HostSim {
       chassis: c,
       loadout: info.loadout,
       mover: { kcc: createKCC(world, c), collider, chassis: c },
-      st: { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0 },
+      st: { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0, slow: 0, mode: 0, abHeld: false },
       pitch: 0,
       hp: { ...c.hp },
       alive: true,
@@ -128,6 +138,8 @@ export class HostSim {
       damageDealt: 0,
       hm: [],
       bot: info.bot ? new Bot(info.id) : null,
+      mark: null,
+      score: 0,
     };
     this.mechs.set(info.id, m);
     this.spawn(m);
@@ -172,8 +184,9 @@ export class HostSim {
     }
     const c = m.chassis;
     const yaw = Math.atan2(-best.x, -best.z);
-    m.st = { x: best.x, y: this.groundY(best.x, best.z) + 3, z: best.z, legYaw: yaw, torsoYaw: yaw, vy: 0, grounded: false, jumpCd: 0 };
+    m.st = { x: best.x, y: this.groundY(best.x, best.z) + 3, z: best.z, legYaw: yaw, torsoYaw: yaw, vy: 0, grounded: false, jumpCd: 0, slow: 0, mode: 0, abHeld: false };
     m.pitch = 0;
+    m.mark = null;
     m.hp = { ...c.hp };
     m.alive = true;
     m.respawn = 0;
@@ -187,13 +200,13 @@ export class HostSim {
   }
 
   /** ground surface height at a point: the real one, since the ground is ordinary pieces, not a formula */
-  private groundY(x: number, z: number): number {
+  groundY(x: number, z: number): number {
     const hit = this.phys.world.castRay(new RAPIER.Ray({ x, y: 300, z }, { x: 0, y: -1, z: 0 }), 700, true, undefined, Q_STATIC);
     return hit ? 300 - hit.timeOfImpact : 0;
   }
 
   private pose(m: SimMech): Pose {
-    return { x: m.st.x, y: m.st.y, z: m.st.z, legYaw: m.st.legYaw, torsoYaw: m.st.torsoYaw, pitch: m.pitch };
+    return { x: m.st.x, y: m.st.y, z: m.st.z, legYaw: m.st.legYaw, torsoYaw: m.st.torsoYaw, pitch: m.pitch, mode: m.st.mode };
   }
 
   private poseAt(m: SimMech, tick: number): Pose {
@@ -219,6 +232,7 @@ export class HostSim {
     this.timeLeft -= DT;
 
     for (const m of this.mechs.values()) {
+      if (m.mark && (m.mark.t -= DT) <= 0) m.mark = null;
       if (m.bot) this.queueInputs(m.info.id, [m.bot.think(this, m.info.id, m.lastSeq + 1)]);
       m.credit = Math.min(MAX_INPUT_CREDIT, m.credit + 1);
       if (m.queue.length) {
@@ -236,12 +250,14 @@ export class HostSim {
       }
     }
 
+    this.raid?.step();
     this.stepProjectiles();
 
     for (const m of this.mechs.values()) {
       if (!m.alive) {
-        m.respawn -= DT;
-        if (m.respawn <= 0) this.spawn(m);
+        // bots redeploy on their own; pilots press Deploy once the timer is out (requestRespawn)
+        m.respawn = Math.max(0, m.respawn - DT);
+        if (m.respawn <= 0 && m.bot) this.spawn(m);
       }
     }
 
@@ -259,10 +275,10 @@ export class HostSim {
     m.lastSeq = cmd.s;
     if (!m.alive) return;
     const legsBroken = m.hp.legs <= 0;
-    stepMove(m.mover, m.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0 }, legsBroken, DT);
+    stepMove(m.mover, m.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0 }, legsBroken, DT, mods(m.chassis, m.weapons, m.st.mode));
     m.pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, Number(cmd.p) || 0));
     this.shots.length = 0;
-    stepWeapons(m.chassis, m.loadout, m.weapons, this.pose(m), cmd, m.info.id, DT, this.shots);
+    stepWeapons(m.chassis, m.loadout, m.weapons, this.pose(m), cmd, m.info.id, DT, this.shots, m.st.mode);
     for (const s of this.shots) {
       if (s.def.kind === "hitscan") {
         const end = this.hitscan(m, s, cmd.rt);
@@ -297,7 +313,7 @@ export class HostSim {
     for (const o of this.mechs.values()) {
       if (o === shooter || !o.alive) continue;
       const pose = this.poseAt(o, Number(rt) || this.tick);
-      for (const b of hitBoxes(o.chassis, pose, this.boxes)) {
+      for (const b of hitBoxes(o.chassis, pose, this.boxes, this.cover(o))) {
         const t = rayBox(s.origin, s.dir, b, best);
         if (t >= 0 && t < best) {
           best = t;
@@ -306,8 +322,19 @@ export class HostSim {
         }
       }
     }
+    let npcTarget: Npc | null = null;
+    const nh = this.raid?.ray(s.origin, s.dir, best);
+    if (nh) {
+      best = nh.t;
+      target = null;
+      npcTarget = nh.npc;
+    }
     const dmg = s.def.damage * falloff(s.def, best);
-    if (target) this.damage(target, comp, dmg, shooter, s.def.id);
+    if (npcTarget) this.damageNpc(npcTarget, dmg, shooter);
+    else if (target) {
+      this.damage(target, comp, dmg, shooter, s.def.id);
+      this.effects(target, shooter, s.def);
+    }
     else if (hit) {
       const p = add(s.origin, s.dir, best);
       const id = hitPiece(this.phys, hit.collider.handle);
@@ -331,7 +358,7 @@ export class HostSim {
       let comp: Component = "torso";
       for (const o of this.mechs.values()) {
         if (o.info.id === p.owner || !o.alive) continue;
-        for (const b of hitBoxes(o.chassis, this.poseAt(o, this.tick - p.lag), this.boxes)) {
+        for (const b of hitBoxes(o.chassis, this.poseAt(o, this.tick - p.lag), this.boxes, this.cover(o))) {
           const t = rayBox(p.pos, dir, b, Math.min(best, len));
           if (t >= 0 && t < best) {
             best = t;
@@ -340,16 +367,27 @@ export class HostSim {
           }
         }
       }
+      let npcTarget: Npc | null = null;
+      const nh = p.owner >= 0 ? this.raid?.ray(p.pos, dir, Math.min(best, len)) : null; // NPC shells fly through NPCs
+      if (nh) {
+        best = nh.t;
+        target = null;
+        npcTarget = nh.npc;
+      }
       if (best <= len) {
         const at = add(p.pos, dir, best);
         const owner = this.mechs.get(p.owner) ?? null;
         const mul = falloff(p.def, p.travelled + best);
-        if (target) this.damage(target, comp, p.def.damage * mul, owner, p.def.id);
+        if (npcTarget) this.damageNpc(npcTarget, p.def.damage * mul, owner);
+        else if (target) {
+          this.damage(target, comp, p.def.damage * mul, owner, p.def.id);
+          this.effects(target, owner, p.def);
+        }
         else if (hit) {
           const id = hitPiece(this.phys, hit.collider.handle);
           if (id !== undefined) this.damagePiece(id, p.def.damage * mul * (p.def.structureMul ?? 1), at);
         }
-        if (p.def.splash) this.splash(at, p, owner, target, mul);
+        if (p.def.splash) this.splash(at, p, owner, target, mul, npcTarget);
         this.flushDestroyed();
         continue;
       }
@@ -360,13 +398,14 @@ export class HostSim {
     this.projectiles = keep;
   }
 
-  private splash(at: V3, p: Projectile, owner: SimMech | null, direct: SimMech | null, mul: number): void {
+  private splash(at: V3, p: Projectile, owner: SimMech | null, direct: SimMech | null, mul: number, directNpc: Npc | null = null): void {
     const r = p.def.splash!;
+    if (this.raid && p.owner >= 0) for (const { npc, d } of this.raid.near(at, r)) if (npc !== directNpc) this.damageNpc(npc, p.def.damage * mul * 0.6 * (1 - d / r), owner);
     for (const o of this.mechs.values()) {
       if (o === direct || !o.alive) continue;
       let bestD = Infinity;
       let comp: Component = "torso";
-      for (const b of hitBoxes(o.chassis, this.poseAt(o, this.tick - p.lag), this.boxes)) {
+      for (const b of hitBoxes(o.chassis, this.poseAt(o, this.tick - p.lag), this.boxes, this.cover(o))) {
         const d = pointBoxDist(at, b);
         if (d < bestD) {
           bestD = d;
@@ -389,15 +428,86 @@ export class HostSim {
 
   // ------------------------------------------------------------------- damage
 
+  /** a pilot's hit on an NPC: the damage bonus passive applies, the kill pays out (Raid.kill) */
+  private damageNpc(n: Npc, amount: number, attacker: SimMech | null): void {
+    if (!this.raid?.npcs.has(n.id) || amount <= 0) return;
+    if (attacker) amount *= Raid.bonus(attacker);
+    const applied = Math.min(amount, n.hp);
+    n.hp -= amount;
+    if (attacker) {
+      attacker.damageDealt += applied;
+      if (!attacker.bot) attacker.hm.push([Math.round(applied), n.hp <= 0 ? 1 : 0]);
+    }
+    if (n.hp <= 0) this.raid.kill(n, attacker?.info.id ?? -1);
+  }
+
+  /** after the timer: spawn again, as another preset if asked (the hardpoints, and so the hit boxes, may differ) */
+  requestRespawn(id: number, raw: unknown): boolean {
+    const m = this.mechs.get(id);
+    if (!m || m.alive || m.respawn > 0 || this.ended) return false;
+    const lo = sanitizeLoadout(raw);
+    const c = chassis(lo.chassis);
+    if (c.id !== m.chassis.id) {
+      this.phys.world.removeCharacterController(m.mover.kcc);
+      this.phys.world.removeCollider(m.mover.collider, false);
+      m.chassis = c;
+      m.mover = { kcc: createKCC(this.phys.world, c), collider: createMechCollider(this.phys.world, c, 0, -100, 0), chassis: c };
+    }
+    m.loadout = lo;
+    m.info.loadout = lo;
+    this.spawn(m);
+    return true;
+  }
+
+  /** hit boxes of the shield plates beside this mech's arms (only while the shield still has durability) */
+  private cover(o: SimMech): { larm?: Cover; rarm?: Cover } {
+    const out: { larm?: Cover; rarm?: Cover } = {};
+    o.weapons.forEach((w, i) => {
+      const cv = w?.def.cover;
+      const comp = o.chassis.mounts[i].comp;
+      if (cv && w.hp > 0 && (comp === "larm" || comp === "rarm")) out[comp] = cv;
+    });
+    return out;
+  }
+
+  /** IC-S slows, LKR marks: applied on a hit, never on a teammate */
+  private effects(t: SimMech, attacker: SimMech | null, def: WeaponDef): void {
+    if (!attacker || !t.alive) return;
+    if (this.cfg.mode === "tdm" && attacker.info.team === t.info.team) return;
+    if (def.slow) t.st.slow = Math.max(t.st.slow, def.slow);
+    if (def.mark) t.mark = { by: attacker.info.id, t: def.mark.time, mul: def.mark.mul };
+  }
+
   private damage(t: SimMech, zone: Component, amount: number, attacker: SimMech | null, weaponId: string): void {
     if (!t.alive || amount <= 0) return;
     if (attacker === t) return;
     if (attacker && this.cfg.mode === "tdm" && attacker.info.team === t.info.team) return;
+    // modifiers: the attacker's damage bonus, the LKR mark on the target, the target's armour
+    if (attacker) {
+      amount *= 1 + mods(attacker.chassis, attacker.weapons, attacker.st.mode).damage;
+      if (t.mark && t.mark.by === attacker.info.id) amount *= t.mark.mul;
+    }
+    amount *= 1 - mods(t.chassis, t.weapons, t.st.mode).armour;
     // credited damage is what was actually removed (clamped), not the raw hit: no overkill inflation
     const credit = (applied: number, killed: boolean) => {
       if (attacker) attacker.damageDealt += applied;
       if (attacker && !attacker.bot) attacker.hm.push([Math.round(applied), killed ? 1 : 0]);
     };
+    // a barrier (SH-HD) soaks the hit first: its ammo is its hit points, and running dry overheats it
+    const bar = barrier(t.chassis, t.weapons, t.st.mode);
+    if (bar) {
+      const take = Math.min(bar.ammo, amount);
+      bar.ammo -= take;
+      bar.sinceFire = 0;
+      amount -= take;
+      credit(take, false);
+      if (bar.ammo < 1) {
+        bar.ammo = 0;
+        bar.state = WState.Overheated;
+        bar.timer = bar.def.reloadTime;
+      }
+      if (amount <= 0) return;
+    }
     // the whole hit goes to the component that was hit. An arm has no HP: its weapon is its health.
     let part: HpPart;
     if (zone === "larm" || zone === "rarm") {
@@ -437,6 +547,14 @@ export class HostSim {
         teamScores: this.teamScores(),
       },
     });
+    if (this.raid) {
+      this.raid.addPickup(t.st.x, t.st.y + 2, t.st.z, RAID.playerRemnant, 1);
+      if (attacker && attacker !== t) {
+        attacker.score += RAID.playerKill;
+        this.out.push({ to: attacker.info.id, msg: { t: "pts", v: RAID.playerKill, what: t.info.name.toUpperCase() } });
+      }
+      return; // a raid runs for its full time
+    }
     const limit = this.cfg.scoreLimit;
     if (this.cfg.mode === "tdm") {
       if (this.teamScores().some((s) => s >= limit)) this.endMatch();
@@ -523,7 +641,7 @@ export class HostSim {
   // ------------------------------------------------------------------ queries
 
   scores(): ScoreEntry[] {
-    return [...this.mechs.values()].map((m) => ({ id: m.info.id, kills: m.kills, deaths: m.deaths, damage: Math.round(m.damageDealt) }));
+    return [...this.mechs.values()].map((m) => ({ id: m.info.id, kills: m.kills, deaths: m.deaths, damage: Math.round(m.damageDealt), score: Math.round(m.score) }));
   }
 
   teamScores(): [number, number] {
@@ -538,7 +656,10 @@ export class HostSim {
     const scores = this.scores();
     const ts = this.teamScores();
     let winner: string;
-    if (this.cfg.mode === "tdm") winner = ts[0] === ts[1] ? "Draw" : ts[0] > ts[1] ? "Team Blue wins" : "Team Red wins";
+    if (this.cfg.mode === "raid") {
+      const top = [...this.mechs.values()].sort((a, b) => b.score - a.score)[0];
+      winner = top ? `${top.info.name} wins` : "Draw";
+    } else if (this.cfg.mode === "tdm") winner = ts[0] === ts[1] ? "Draw" : ts[0] > ts[1] ? "Team Blue wins" : "Team Red wins";
     else {
       const top = [...this.mechs.values()].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)[0];
       winner = top ? `${top.info.name} wins` : "Draw";
@@ -578,11 +699,12 @@ export class HostSim {
         r3(o.st.legYaw),
         r3(o.st.torsoYaw),
         r3(o.pitch),
-        o.alive ? 1 : 0,
+        (o.alive ? 1 : 0) | (o.st.mode << 1) | (o.st.slow > 0 ? 4 : 0) | (o.mark ? 8 : 0) | (barrier(o.chassis, o.weapons, o.st.mode) ? 16 : 0),
         Math.ceil(o.hp.torso),
         Math.ceil(o.hp.legs),
         o.weapons.reduce((mask, w, i) => (w && w.hp <= 0 ? mask | (1 << i) : mask), 0),
         Math.max(0, Math.ceil(o.respawn)),
+        Math.round(o.score),
       ]);
     }
     const snap: Snapshot = {
@@ -591,6 +713,8 @@ export class HostSim {
       a: m?.lastSeq ?? -1,
       m: mechs,
       fx: this.fx.filter((f) => f.owner !== id).map((f) => f.fx),
+      npc: this.raid?.snapNpcs() ?? [],
+      pk: this.raid?.snapPickups() ?? [],
       time: Math.max(0, Math.ceil(this.timeLeft)),
     };
     if (m) {
@@ -601,8 +725,9 @@ export class HostSim {
         ly: m.st.legYaw,
         ty: m.st.torsoYaw,
         vy: m.st.vy,
-        g: m.st.grounded ? 1 : 0,
+        g: (m.st.grounded ? 1 : 0) | (m.st.abHeld ? 2 : 0) | (m.st.mode << 2),
         jc: m.st.jumpCd,
+        sl: m.st.slow,
         w: m.weapons.map((w) => (w ? w.serialize() : [])),
       };
     }

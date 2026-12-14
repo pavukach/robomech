@@ -34,7 +34,7 @@ export function sanitizeAdvert(d: unknown): RoomAdvert | null {
     max: Number(a.max) || 8,
     inGame: !!a.inGame,
     name: String(a.name ?? "Room").slice(0, 32),
-    mode: a.mode === "tdm" ? "tdm" : "ffa",
+    mode: a.mode === "tdm" ? "tdm" : a.mode === "ffa" ? "ffa" : "raid",
     map: String(a.map ?? ""),
     ...(typeof a.fixed === "string" ? { fixed: a.fixed } : {}),
   };

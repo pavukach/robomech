@@ -43,6 +43,10 @@ Models are drawn around the gameplay data; they never set it.
 
 - **Wisp:** scout. Wedge cockpit with a sloped visor, dorsal fin, antenna, jump-jet nozzles, slim arm pods, reverse-joint bird legs.
 - **Bastion:** line mech. Broad chest, head sunk into it, vented backpack, pauldrons, heavy forearms, human legs.
+- **Ferret:** dasher. Low swept wedge with a sloped visor, twin booster nozzles at the back, human legs, Wisp's arm pods.
+- **Ibex:** jumper. Narrow chest, tall pistons on a back rack, long reverse-joint legs with a spring down each shin.
+- **Janus:** swapper. Bastion's legs, a visor on the front *and* the back, a roof rack for the stowed set.
+- **Bee-K:** a faceted ball (the torso's half height is its radius) on short legs, an equator stripe and a visor. Sockets for the weapons that pull in.
 - **Goliath:** fortress. Wide hull with a sloped front plate, visor under a brow, chest turret socket, exhaust stacks, huge arm housings, thick legs.
 
 ## Animation
@@ -50,6 +54,14 @@ Models are drawn around the gameplay data; they never set it.
 Legs place their feet procedurally: wherever the animated foot would land, a two-bone IK reaches it to the actual ground there (a ray down from the foot), so mechs stand and walk on slopes and ledges without floating or sinking. With no ground to ask (menus, the hangar) they walk on a level floor.
 
 Animation is shared: walk cycle on top of the rest pose (the knee folds on the swing half of the stride, in either direction), bob, tucked legs when airborne, kneel and slump when dead. Arms and torso weapons pitch with the aim.
+
+### Ability animation
+
+Models read `Pose.mode`. **Bee-K** rolled up: legs shrink into the ball, the ball drops to rest on the ground, and weapons slide into the centre of it, shrinking away; it spins with distance travelled and eases back upright when unrolled. **Janus** hides the stowed set; destroyed weapons still disappear. `models.html?show=beek&mode=1` shows the rolled pose.
+
+## NPC models
+
+`src/models/npcs.ts`: a tracked hull, turret and long gun sized from the NPC's hit box (so model and hitbox agree), and a parachute canopy with lines that shows while it drops. Viewer: `models.html?show=npcs`.
 
 ## Weapon models
 
@@ -66,6 +78,12 @@ Animation is shared: walk cycle on top of the rest pose (the knee folds on the s
 | `twin` | Pnch-S |
 | `rail` | Pnch-R |
 | `gatling` | Vulkan-L, Vulkan-H |
+| `shield` | SH-LD: a plate beside the arm, modelled for the left arm and mirrored on the right |
+| `dome` | SH-HD: an emitter housing with a dish; the bubble itself is drawn by the mech |
+| `cryo` | IC-S Mk. IV |
+| `lock` | LKR II |
+| `plate` | PLT-L |
+| `module` | SRV-L, FCS-M, LDR-M (the glow colour tells them apart) |
 
 Weapons that share a model differ only in class scale and barrel length.
 

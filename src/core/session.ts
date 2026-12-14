@@ -1,3 +1,4 @@
+import { RAID } from "../content/npcs";
 import { randomCode } from "./rng";
 import { currentLoadout, settings } from "./settings";
 import { RoomHost } from "../net/RoomHost";
@@ -90,12 +91,12 @@ class Session {
     this.leave();
     const rs: RoomSettings = {
       name: "Practice",
-      mode: "ffa",
+      mode: "raid",
       map,
       maxPlayers: 1,
       public: false,
-      scoreLimit: 999,
-      timeLimit: 3600,
+      scoreLimit: 0,
+      timeLimit: RAID.duration,
     };
     const host = new RoomHost("PRACTICE", rs, null, null, bots);
     const ch = await host.open();

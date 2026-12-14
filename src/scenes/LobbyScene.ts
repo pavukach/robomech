@@ -3,6 +3,7 @@ import { h, toast } from "../core/dom";
 import { currentLoadout, saveSettings, settings, SLOT_COUNT } from "../core/settings";
 import { session } from "../core/session";
 import { chassis } from "../content/mechs";
+import { RAID } from "../content/npcs";
 import { MAPS } from "../content/maps";
 import { PUBLIC_MAX_PLAYERS, PUBLIC_ROOMS, type PublicRoom } from "../content/rooms";
 import { createDirectory, netMode, type Directory, type RoomAdvert } from "../net/transport";
@@ -72,7 +73,6 @@ export class LobbyScene implements Scene {
       if (e.key === "Enter" && code.value.trim()) void this.join(code.value);
     };
     const name = h("input", { class: "input", value: `${settings.name}'s room`, maxlength: "32" }) as HTMLInputElement;
-    const mode = h("select", { class: "input" }, h("option", { value: "ffa" }, "Free-for-all"), h("option", { value: "tdm" }, "Team Deathmatch")) as HTMLSelectElement;
     const map = h("select", { class: "input" }, ...MAPS.map((m) => h("option", { value: m.id }, m.name))) as HTMLSelectElement;
     const max = h("select", { class: "input" }, ...[2, 3, 4, 5, 6, 7, 8].map((n) => h("option", { value: String(n) }, String(n)))) as HTMLSelectElement;
     max.value = "8";
@@ -98,7 +98,6 @@ export class LobbyScene implements Scene {
             { class: "panel" },
             label("New room"),
             field("Name", name),
-            field("Mode", mode),
             field("Map", map),
             field("Max pilots", max),
             field("Public", listed),
@@ -109,12 +108,12 @@ export class LobbyScene implements Scene {
                 onclick: () =>
                   this.create({
                     name: name.value || "Room",
-                    mode: mode.value === "tdm" ? "tdm" : "ffa",
+                    mode: "raid",
                     map: map.value,
                     maxPlayers: Number(max.value),
                     public: listed.checked,
-                    scoreLimit: mode.value === "tdm" ? 30 : 15,
-                    timeLimit: 600,
+                    scoreLimit: 0,
+                    timeLimit: RAID.duration,
                   }),
               },
               "Create & host",
@@ -234,28 +233,20 @@ export class LobbyScene implements Scene {
       const s = room.settings;
       const host = client.isHost ? session.host : null;
       if (host && room.phase === "lobby" && !s.fixed) {
-        const mode = h("select", { class: "input" }, h("option", { value: "ffa" }, "Free-for-all"), h("option", { value: "tdm" }, "Team Deathmatch")) as HTMLSelectElement;
-        mode.value = s.mode;
-        mode.onchange = () => host.updateSettings({ mode: mode.value as "ffa" | "tdm", scoreLimit: mode.value === "tdm" ? 30 : 15 });
         const map = h("select", { class: "input" }, ...MAPS.map((m) => h("option", { value: m.id }, m.name))) as HTMLSelectElement;
         map.value = s.map;
         map.onchange = () => host.updateSettings({ map: map.value });
-        const score = h("input", { class: "input small", type: "number", min: "1", max: "100", value: String(s.scoreLimit) }) as HTMLInputElement;
-        score.onchange = () => host.updateSettings({ scoreLimit: Number(score.value) });
         const time = h("input", { class: "input small", type: "number", min: "1", max: "60", value: String(Math.round(s.timeLimit / 60)) }) as HTMLInputElement;
         time.onchange = () => host.updateSettings({ timeLimit: Number(time.value) * 60 });
         settingsEl.replaceChildren(
-          field("Mode", mode),
           field("Map", map),
-          field("Score limit", score),
           field("Time min", time),
           field("Access", `${s.public ? "Public" : "Private"} · ${s.maxPlayers} max`),
         );
       } else {
         settingsEl.replaceChildren(
-          field("Mode", s.mode === "tdm" ? "Team Deathmatch" : "Free-for-all"),
+          field("Mode", s.mode === "tdm" ? "Team Deathmatch" : s.mode === "ffa" ? "Free-for-all" : "Raid"),
           field("Map", mapName(s.map)),
-          field("Score limit", String(s.scoreLimit)),
           field("Time", `${Math.round(s.timeLimit / 60)} min`),
           field("Access", `${s.public ? "Public" : "Private"} · ${s.maxPlayers} max`),
         );

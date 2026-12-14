@@ -1,7 +1,8 @@
-import type { ChassisDef, HpPart } from "../content/mechs";
+import { mountActive, type ChassisDef, type HpPart } from "../content/mechs";
 import type { Loadout } from "../content/loadout";
 import { GAME } from "../content/data";
 import { h } from "../core/dom";
+import { fires, weaponOrNull } from "../content/weapons";
 import { WState, type WeaponState } from "../sim/weaponState";
 
 export interface ScoreRow {
@@ -9,6 +10,7 @@ export interface ScoreRow {
   kills: number;
   deaths: number;
   damage: number;
+  score: number;
   team: 0 | 1;
   me: boolean;
   chassis: string;
@@ -41,13 +43,15 @@ export class Hud {
   private feedEl = h("div", { class: "hud-feed" });
   private msgEl = h("div", { class: "hud-msg" });
   private centerEl = h("div", { class: "hud-center" });
+  /** status effects on the player (SLOW, MARKED), a strip above the console */
+  private fxEl = h("div", { class: "hud-fx" });
   private hitEl = h("div", { class: "hud-hit" });
   private rangeEl = h("div", { class: "hud-range" });
   private vignette = h("div", { class: "hud-vignette" });
   private boardEl = h("div", { class: "hud-board hidden" });
   private overlayEl = h("div", { class: "hud-overlay hidden" });
   tagsEl = h("div", { class: "hud-tags" });
-  private weaponRows: { group: number; row: HTMLElement; pips: HTMLElement[]; bar: HTMLElement; ammo: HTMLElement; state: HTMLElement; dur: HTMLElement }[] = [];
+  private weaponRows: { group: number; row: HTMLElement; pips: HTMLElement[]; bar: HTMLElement; ammo: HTMLElement; state: HTMLElement; dur: HTMLElement; stowed: boolean; passive: boolean }[] = [];
   /** damage just dealt, summed over a short burst, shown at the cross */
   private dmgEl = h("div", { class: "hud-dmg" });
   private dmgAcc = 0;
@@ -72,6 +76,7 @@ export class Hud {
       this.feedEl,
       this.msgEl,
       this.centerEl,
+      this.fxEl,
       h(
         "div",
         { class: "console" },
@@ -136,16 +141,31 @@ export class Hud {
         h("div", { class: "bar" }, bar),
       );
       this.weaponsEl.append(row);
-      this.weaponRows.push({ group: loadout.groups[i], row, pips, bar, ammo, state, dur });
+      this.weaponRows.push({ group: loadout.groups[i], row, pips, bar, ammo, state, dur, stowed: false, passive: !!weaponOrNull(loadout.weapons[i]) && !fires(weaponOrNull(loadout.weapons[i])!) });
     });
   }
 
   /** dim the weapons not in the active fire group (LMB won't fire them) */
   setActiveGroup(active: number) {
     for (const r of this.weaponRows) {
-      r.row.classList.toggle("off", (r.group & (1 << (active - 1))) === 0);
+      r.row.classList.toggle("off", !r.passive && (r.group & (1 << (active - 1))) === 0);
       r.pips.forEach((p, g) => p.classList.toggle("act", g === active - 1));
     }
+  }
+
+  effects(list: string[]) {
+    const t = list.join(" ");
+    if (this.fxEl.textContent !== t) this.fxEl.textContent = t;
+  }
+
+  /** roll / swap: which weapons are out for the current ability mode; the others are dimmed on the list and the diagram */
+  setMode(c: ChassisDef, mode: number) {
+    c.mounts.forEach((_, i) => {
+      const out = mountActive(c, i, mode);
+      const r = this.weaponRows[i];
+      if (r) r.stowed = !out;
+      this.dollWeapons[i]?.box.classList.toggle("stowed", !out);
+    });
   }
 
   /** dist = range-finder distance, used to flag weapons out of effective range */
@@ -158,19 +178,20 @@ export class Hud {
         return;
       }
       r.bar.style.width = `${Math.round(w.fraction() * 100)}%`;
-      r.ammo.textContent = `${String(w.ammo).padStart(2, "0")}/${w.def.clip}`;
+      r.ammo.textContent = w.def.kind === "barrier" ? `${String(Math.ceil(w.ammo)).padStart(4, "0")}` : r.passive ? "" : `${String(Math.ceil(w.ammo)).padStart(2, "0")}/${w.def.clip}`;
       const f = w.hp / w.def.hp;
       r.dur.textContent = String(Math.max(0, Math.ceil(w.hp)));
       r.dur.dataset.level = level(f);
       let s = "";
       let cls = "";
-      if (w.state === WState.Reloading) [s, cls] = ["Reload", "reloading"];
+      if (r.stowed) [s, cls] = ["Stowed", "stowed"];
+      else if (w.state === WState.Reloading) [s, cls] = ["Reload", "reloading"];
       else if (w.state === WState.Overheated) [s, cls] = ["Overheat", "overheat"];
       else if (w.state === WState.Destroyed) [s, cls] = ["Offline", "destroyed"];
       if (r.state.textContent !== s) r.state.textContent = s;
       r.row.dataset.state = cls;
       // the range lamp: full damage / falling off / out of range. It never stops a weapon firing.
-      r.row.dataset.zone = dist === null ? "" : dist > w.def.range ? "out" : dist > w.def.optimal ? "falloff" : "ok";
+      r.row.dataset.zone = dist === null || r.passive ? "" : dist > w.def.range ? "out" : dist > w.def.optimal ? "falloff" : "ok";
     });
   }
 
@@ -239,11 +260,12 @@ export class Hud {
   }
 
   /** ability cooldown: progress 0..1, ready = usable now */
-  ability(name: string, progress: number, ready: boolean) {
+  ability(name: string, progress: number, ready: boolean, active = false) {
     this.abilityEl.classList.remove("hidden");
     if (this.abilityName.textContent !== name) this.abilityName.textContent = name;
     this.abilityFill.style.width = `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%`;
     this.abilityEl.classList.toggle("ready", ready);
+    this.abilityEl.classList.toggle("active", active);
   }
 
   range(dist: number | null, target: "enemy" | "friend" | null) {
@@ -314,10 +336,12 @@ export class Hud {
     this.centerEl.classList.toggle("show", !!text);
   }
 
-  board(show: boolean, rows: ScoreRow[], tdm: boolean) {
+  board(show: boolean, rows: ScoreRow[], mode: "ffa" | "tdm" | "raid") {
+    const tdm = mode === "tdm";
+    const raid = mode === "raid";
     this.boardEl.classList.toggle("hidden", !show);
     if (!show) return;
-    rows.sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    rows.sort((a, b) => (raid ? b.score - a.score : 0) || b.kills - a.kills || a.deaths - b.deaths);
     const table = (list: ScoreRow[], title: string, cls = "") =>
       h(
         "div",
@@ -326,8 +350,8 @@ export class Hud {
         h(
           "table",
           null,
-          h("tr", null, h("th", null, "Pilot"), h("th", null, "Mech"), h("th", null, "K"), h("th", null, "D"), h("th", null, "DMG")),
-          ...list.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), h("td", null, r.chassis), h("td", null, r.kills), h("td", null, r.deaths), h("td", null, r.damage))),
+          h("tr", null, h("th", null, "Pilot"), h("th", null, "Mech"), raid ? h("th", null, "Score") : null, h("th", null, "K"), h("th", null, "D"), h("th", null, "DMG")),
+          ...list.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), h("td", null, r.chassis), raid ? h("td", null, r.score) : null, h("td", null, r.kills), h("td", null, r.deaths), h("td", null, r.damage))),
         ),
       );
     this.boardEl.replaceChildren(
@@ -335,8 +359,10 @@ export class Hud {
     );
   }
 
-  overlay(content: HTMLElement | null) {
+  /** `block`: the overlay also stops clicks reaching the game (a click on it must not grab the mouse) */
+  overlay(content: HTMLElement | null, block = false) {
     this.overlayEl.classList.toggle("hidden", !content);
+    this.overlayEl.classList.toggle("block", block);
     this.overlayEl.replaceChildren(...(content ? [content] : []));
   }
 

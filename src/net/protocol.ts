@@ -1,6 +1,6 @@
 import type { Loadout } from "../content/loadout";
 
-export type GameMode = "ffa" | "tdm";
+export type GameMode = "ffa" | "tdm" | "raid";
 
 export interface RoomSettings {
   name: string;
@@ -38,6 +38,8 @@ export interface ScoreEntry {
   deaths: number;
   /** total damage dealt this match (the actual HP/durability removed, not raw hit damage) */
   damage: number;
+  /** raid mode: points from NPC kills, player kills and picked-up scrap */
+  score: number;
 }
 
 export interface MatchInit {
@@ -65,22 +67,30 @@ export interface InputCmd {
   rt: number; // client's render tick (for hit rewind)
 }
 
-/** snapshot mech tuple: id, x, y, z, legYaw, torsoYaw, pitch, alive, hpTorso, hpLegs, offline-weapons bitmask (bit = mount index), respawnIn */
-export type SnapMech = [number, number, number, number, number, number, number, number, number, number, number, number];
+/** snapshot mech tuple: id, x, y, z, legYaw, torsoYaw, pitch, flags (bit 0 alive, 1 ability mode, 2 slowed, 3 marked, 4 barrier up), hpTorso, hpLegs, offline-weapons bitmask (bit = mount index), respawnIn, score */
+export type SnapMech = [number, number, number, number, number, number, number, number, number, number, number, number, number];
 
 /** fx: ["h", mechId, mountIdx, ex, ey, ez] hitscan tracer to end point
  *      ["p", mechId, mountIdx, seq, pellet, ox, oy, oz, dx, dy, dz] projectile spawn */
 export type Fx =
+  | ["n", number, number, number, number, number, number, number, number] // NPC shot: weapon index, npc id, origin, dir
   | ["h", number, number, number, number, number]
   | ["p", number, number, number, number, number, number, number, number, number, number];
+
+/** NPC: id, type index, x, y, z, yaw, hp, flags (bit 0 = still on its parachute) */
+export type SnapNpc = [number, number, number, number, number, number, number, number];
+/** scrap pickup: id, x, y, z, kind (0 scrap, 1 a destroyed pilot's remnant) */
+export type SnapPick = [number, number, number, number, number];
 
 export interface Snapshot {
   t: "s";
   k: number; // host tick
   a: number; // last processed input seq of recipient
   m: SnapMech[];
-  me?: { x: number; y: number; z: number; ly: number; ty: number; vy: number; g: number; jc: number; w: number[][] };
+  me?: { x: number; y: number; z: number; ly: number; ty: number; vy: number; g: number /* bit 0 grounded, bit 1 ability key held, bit 2 ability mode */; jc: number; sl: number; w: number[][] };
   fx: Fx[];
+  npc: SnapNpc[];
+  pk: SnapPick[];
   time: number; // seconds remaining
 }
 
@@ -91,6 +101,7 @@ export type ClientMsg =
   | { t: "loadout"; loadout: Loadout }
   | { t: "chat"; text: string }
   | { t: "in"; c: InputCmd[] }
+  | { t: "respawn"; loadout: Loadout } // after the timer: spawn again, with this loadout
   | { t: "leave" };
 
 export type HostMsg =
@@ -102,6 +113,8 @@ export type HostMsg =
   | { t: "kill"; killer: number; victim: number; weapon: string; scores: ScoreEntry[]; teamScores: [number, number] }
   | { t: "destroy"; ids: number[]; cuts: [number, number][]; ox: number; oy: number; oz: number }
   | { t: "part"; mech: number; comp: string }
+  | { t: "pts"; v: number; what: string } // to one player: points just earned
+  | { t: "boom"; x: number; y: number; z: number; r: number } // an NPC blew up
   | { t: "hm"; v: [number, number][] } // hit markers for recipient: [damage, killed 0/1] (reliable)
   | { t: "roster"; players: PlayerInfo[]; scores: ScoreEntry[] }
   | { t: "end"; scores: ScoreEntry[]; teamScores: [number, number]; winner: string }

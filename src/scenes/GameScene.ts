@@ -6,7 +6,7 @@ import { saveSettings, settings } from "../core/settings";
 import { GAME } from "../content/data";
 import { getMap, type MapDef } from "../content/world";
 import { chassis, PITCH_MAX, PITCH_MIN, type ChassisDef, type HpPart, type V3 } from "../content/mechs";
-import { weaponOrNull } from "../content/weapons";
+import { WEAPONS, weaponOrNull } from "../content/weapons";
 import { F_GROUPS, F_JUMP, F_RELOAD, groupBit, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type Snapshot } from "../net/protocol";
 import type { RoomClient } from "../net/RoomClient";
 import { quantizeCmd } from "../net/codec";
@@ -18,9 +18,15 @@ import { projId, stepWeapons, weaponAim, type Shot } from "../sim/shots";
 import { MechModel, PLAYER_COLORS, TEAM_COLORS } from "../render/MechModel";
 import { addLights, MapRender, SUN_OFFSET } from "../render/MapRender";
 import { Effects } from "../render/Effects";
+import { NpcRender, PickupRender } from "../render/Npcs";
+import { CarouselOverlay } from "../ui/Carousel";
+import { mechPiece, presetItems, PRESET_STATS } from "../ui/presets";
 import { Debris } from "../render/Debris";
 import { Hud, type ScoreRow } from "../game/Hud";
+import { barrier, mods } from "../sim/passives";
 import { Input } from "../game/Input";
+import { TouchControls } from "../game/TouchControls";
+import { isTouch } from "../core/touch";
 
 // Remote mechs are drawn this many ticks in the past (relative to the newest snapshot arrival times),
 // adapted to measured arrival jitter: 2 snapshot intervals (survives one lost snapshot) + jitter margin.
@@ -56,6 +62,17 @@ export class GameScene implements Scene {
   private fx!: Effects;
   private hud!: Hud;
   private input!: Input;
+  private touch: TouchControls | null = null;
+  /** own flags from the last snapshot (see SnapMech) */
+  private myFlags = 0;
+  private npcs!: NpcRender;
+  private pickups!: PickupRender;
+  private carousel: CarouselOverlay<string> | null = null;
+  /** dead: waiting for the pilot to press Deploy (see showDeath) */
+  private dead = false;
+  private deathUi: { timer: HTMLElement; deploy: HTMLButtonElement; preset: HTMLElement } | null = null;
+  /** live raid score per pilot, from every snapshot */
+  private live = new Map<number, number>();
   private sun!: THREE.DirectionalLight;
 
   private players = new Map<number, PlayerInfo>();
@@ -77,7 +94,7 @@ export class GameScene implements Scene {
   /** the fire group LMB (or RMB, swapped) currently fires; 1..GAME.fireGroups, selected with the number keys */
   private activeGroup = 1;
   private mover!: Mover;
-  private st: MoveState = { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0 };
+  private st: MoveState = { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0, slow: 0, mode: 0, abHeld: false };
   private prevSt: MoveState = { ...this.st };
   private weapons: (WeaponState | null)[] = [];
   private pending: InputCmd[] = [];
@@ -134,10 +151,13 @@ export class GameScene implements Scene {
     this.debris = new Debris(this.scene, this.phys.world);
     this.fx.onExplosion = (p, r) => this.debris.push(p, r);
     this.hud = new Hud(this.app.ui);
+    this.npcs = new NpcRender(this.scene, this.phys.world, this.colliderOwner, this.hud.tagsEl);
+    this.pickups = new PickupRender(this.scene);
     this.input = new Input(this.app.renderer.domElement);
     this.input.onLockChange = (locked) => {
-      if (!locked && !this.ended) this.showMenu();
-      else if (locked) this.hideMenu();
+      this.touch?.setActive(locked);
+      if (!locked && !this.ended && !this.dead) this.showMenu();
+      else if (locked && !this.dead) this.hideMenu();
     };
     this.input.onKey = (code, down) => {
       if (code === "Tab") {
@@ -148,12 +168,17 @@ export class GameScene implements Scene {
       if (down && n && this.input.locked && +n[1] >= 1 && +n[1] <= GAME.fireGroups) {
         this.activeGroup = +n[1];
         this.hud.setActiveGroup(this.activeGroup);
+        this.touch?.setGroup(this.activeGroup);
       }
     };
 
     this.syncScores(init.scores);
     this.setRoster(init.players);
     this.timeLeft = init.timeLimit;
+    if (isTouch) {
+      this.touch = new TouchControls(this.hud.root, this.input, this.myChassis?.ability?.name ?? null, () => this.input.unlock());
+      this.touch.setGroup(this.activeGroup);
+    }
 
     this.client.onGame = (msg, rel) => this.onMsg(msg, rel);
     this.client.onStart = (i) => {
@@ -172,15 +197,17 @@ export class GameScene implements Scene {
     if (import.meta.env.DEV) Object.assign(window, { __game: this, __session: session });
     // pointer lock needs a user gesture; joiners arrive here from a network message, so show the menu
     this.showMenu(true);
-    this.input.lock();
+    if (!isTouch) this.input.lock(); // on touch the Deploy button is the gesture (fullscreen / landscape lock)
   }
 
   // ----------------------------------------------------------------- roster
 
   private setRoster(list: PlayerInfo[]) {
     const ids = new Set(list.map((p) => p.id));
+    const same = (id: number) => JSON.stringify(list.find((p) => p.id === id)?.loadout) === JSON.stringify(this.remotes.get(id)?.info.loadout);
     for (const [id, r] of this.remotes) {
-      if (!ids.has(id)) {
+      // gone, or redeployed as another preset: drop the model (it is rebuilt below)
+      if (!ids.has(id) || !same(id)) {
         r.model.dispose();
         r.tag.remove();
         this.colliderOwner.delete(r.collider.handle);
@@ -190,9 +217,10 @@ export class GameScene implements Scene {
     }
     for (const p of list) {
       this.players.set(p.id, p);
-      if (!this.scores.has(p.id)) this.scores.set(p.id, { id: p.id, kills: 0, deaths: 0, damage: 0 });
+      if (!this.scores.has(p.id)) this.scores.set(p.id, { id: p.id, kills: 0, deaths: 0, damage: 0, score: 0 });
       if (p.id === this.me) {
-        if (!this.myModel) this.setupSelf(p);
+        if (!this.myModel || JSON.stringify(p.loadout) !== JSON.stringify(this.myInfo.loadout)) this.setupSelf(p);
+        else this.myInfo = p;
         continue;
       }
       if (this.remotes.has(p.id)) continue;
@@ -222,7 +250,13 @@ export class GameScene implements Scene {
     return this.init.mode === "tdm" ? TEAM_COLORS[p.team] : PLAYER_COLORS[p.id % PLAYER_COLORS.length];
   }
 
+  /** first time, and again when the pilot redeploys as another preset */
   private setupSelf(p: PlayerInfo) {
+    if (this.myModel) {
+      this.myModel.dispose();
+      this.phys.world.removeCharacterController(this.mover.kcc);
+      this.phys.world.removeCollider(this.mover.collider, false);
+    }
     this.myInfo = p;
     this.myChassis = chassis(p.loadout.chassis);
     this.myModel = new MechModel(this.myChassis, p.loadout, this.colorFor(p));
@@ -239,6 +273,7 @@ export class GameScene implements Scene {
       p.loadout.weapons.map((id) => weaponOrNull(id)?.name ?? null),
     );
     this.hud.setActiveGroup(this.activeGroup);
+    this.touch?.setAbility(this.myChassis.ability?.name ?? null);
   }
 
   // --------------------------------------------------------------- messages
@@ -254,7 +289,7 @@ export class GameScene implements Scene {
         const killer = this.players.get(msg.killer);
         const victim = this.players.get(msg.victim);
         const wname = weaponOrNull(msg.weapon)?.name ?? msg.weapon;
-        const kn = killer ? esc(killer.name) : "Environment";
+        const kn = killer ? esc(killer.name) : "NPC";
         this.hud.feed(`<b class="${msg.killer === this.me ? "me" : ""}">${kn}</b> <i>[${esc(wname)}]</i> <b class="${msg.victim === this.me ? "me" : ""}">${esc(victim?.name ?? "?")}</b>`);
         if (msg.killer === this.me && msg.victim !== this.me) this.hud.message(`DESTROYED ${victim?.name ?? ""}`, 1500);
         const r = this.remotes.get(msg.victim);
@@ -269,6 +304,12 @@ export class GameScene implements Scene {
       }
       case "destroy":
         this.destroyPieces(msg.ids, msg.cuts, [msg.ox, msg.oy, msg.oz]);
+        break;
+      case "pts":
+        this.hud.message(`+${msg.v} ${msg.what}`, 1200);
+        break;
+      case "boom":
+        this.fx.explosion([msg.x, msg.y, msg.z], msg.r, 0xff9a40);
         break;
       case "hm":
         for (const [dmg, killed] of msg.v) {
@@ -314,16 +355,25 @@ export class GameScene implements Scene {
     this.timeLeft = s.time;
 
     for (const m of s.m) {
-      const [id, , , , , , , alive, hpT, hpLg, off, respawn] = m;
+      const [id, , , , , , , alive, hpT, hpLg, off, respawn, score] = m;
+      this.live.set(id, score);
       const prev = this.status.get(id);
-      const st: MechStatus = { alive: !!alive, hp: { torso: hpT, legs: hpLg }, off, respawn };
+      const st: MechStatus = { alive: !!(alive & 1), hp: { torso: hpT, legs: hpLg }, off, respawn };
+      if (id === this.me) this.myFlags = alive;
       this.status.set(id, st);
       if (id === this.me && prev && prev.alive && st.alive) {
         if (hpT < prev.hp.torso || hpLg < prev.hp.legs) this.hud.damaged();
       }
     }
-    // other players' shots
+    this.npcs.sync(s.npc);
+    this.pickups.sync(s.pk);
+    // other players' shots (and the NPCs')
     for (const f of s.fx) {
+      if (f[0] === "n") {
+        const def = WEAPONS[f[1]];
+        if (def) this.fx.spawnProjectile(`n${f[2]}.${s.k}`, [f[3], f[4], f[5]], [f[6], f[7], f[8]], def, false);
+        continue;
+      }
       const shooter = f[1];
       const r = this.remotes.get(shooter);
       if (!r) continue;
@@ -345,8 +395,10 @@ export class GameScene implements Scene {
     this.alive = meStatus.alive;
     if (!this.alive) {
       this.pending = [];
+      if (wasAlive && !this.ended) this.showDeath();
       return;
     }
+    if (this.dead) this.hideDeath();
     const before = new THREE.Vector3(this.st.x, this.st.y, this.st.z);
     this.st.x = s.me.x;
     this.st.y = s.me.y;
@@ -354,8 +406,11 @@ export class GameScene implements Scene {
     this.st.legYaw = s.me.ly;
     this.st.torsoYaw = s.me.ty;
     this.st.vy = s.me.vy;
-    this.st.grounded = !!s.me.g;
+    this.st.grounded = !!(s.me.g & 1);
+    this.st.abHeld = !!(s.me.g & 2);
+    this.st.mode = (s.me.g >> 2) & 1;
     this.st.jumpCd = s.me.jc ?? 0;
+    this.st.slow = s.me.sl ?? 0;
     s.me.w.forEach((w, i) => {
       const ws = this.weapons[i];
       if (!w.length || !ws) return;
@@ -391,7 +446,10 @@ export class GameScene implements Scene {
     this.teamScores = msg.teamScores;
     this.input.unlock();
     const rows = this.scoreRows();
-    rows.sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    rows.sort((a, b) => (this.init.mode === "raid" ? b.score - a.score : 0) || b.kills - a.kills || a.deaths - b.deaths);
+    const raid = this.init.mode === "raid";
+    this.deathUi = null;
+    this.carousel?.close();
     const badges = medals(rows);
     this.hud.overlay(
       h(
@@ -410,8 +468,8 @@ export class GameScene implements Scene {
         h(
           "table",
           { class: "results" },
-          h("tr", null, h("th", null, "Pilot"), h("th", null, "K"), h("th", null, "D"), h("th", null, "DMG")),
-          ...rows.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), h("td", null, r.kills), h("td", null, r.deaths), h("td", null, r.damage))),
+          h("tr", null, h("th", null, "Pilot"), raid ? h("th", null, "Score") : null, h("th", null, "K"), h("th", null, "D"), h("th", null, "DMG")),
+          ...rows.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), raid ? h("td", null, r.score) : null, h("td", null, r.kills), h("td", null, r.deaths), h("td", null, r.damage))),
         ),
         h("span", { class: "lamp warn" }, "Returning to room"),
       ),
@@ -434,10 +492,10 @@ export class GameScene implements Scene {
 
   private simulate(cmd: InputCmd, withFx: boolean) {
     const hp = this.status.get(this.me)?.hp;
-    stepMove(this.mover, this.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0 }, !!hp && hp.legs <= 0, DT);
-    const pose: Pose = { x: this.st.x, y: this.st.y, z: this.st.z, legYaw: this.st.legYaw, torsoYaw: this.st.torsoYaw, pitch: cmd.p };
+    stepMove(this.mover, this.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0 }, !!hp && hp.legs <= 0, DT, mods(this.myChassis, this.weapons, this.st.mode));
+    const pose: Pose = { x: this.st.x, y: this.st.y, z: this.st.z, legYaw: this.st.legYaw, torsoYaw: this.st.torsoYaw, pitch: cmd.p, mode: this.st.mode };
     this.shots.length = 0;
-    stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, pose, cmd, this.me, DT, withFx ? this.shots : null);
+    stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, pose, cmd, this.me, DT, withFx ? this.shots : null, this.st.mode);
     if (!withFx) return;
     for (const s of this.shots) {
       if (s.def.kind === "hitscan") {
@@ -521,6 +579,9 @@ export class GameScene implements Scene {
     this.updateRemotes(dt);
     this.updateSelf(dt, alpha);
     this.updateCamera();
+    this.npcs.update(dt, this.camera, this.app.width, this.app.height);
+    this.pickups.update(dt);
+    if (this.carousel?.isOpen) this.carousel.update(dt);
     this.fx.update(dt, (o, d, len, own) => this.ray(o, d, len, own));
     this.debris.update(dt);
     this.mapRender.update(dt);
@@ -563,16 +624,16 @@ export class GameScene implements Scene {
       const mb = b?.m.find((m) => m[0] === id);
       const pa = tupleToPose(ma);
       let pose = mb ? lerpPose(pa, tupleToPose(mb), t) : pa;
-      if (ex > 0 && ma[7]) {
+      if (ex > 0 && ma[7] & 1) {
         const mp = prev?.m.find((m) => m[0] === id);
-        if (mp && mp[7]) {
+        if (mp && mp[7] & 1) {
           const pp = tupleToPose(mp);
           if (Math.hypot(pa.x - pp.x, pa.z - pp.z) < 5) pose = lerpPose(pp, pa, 1 + ex); // skip across respawns
         }
       }
       r.pose = pose;
       const st = this.status.get(id);
-      const alive = !!ma[7];
+      const alive = !!(ma[7] & 1);
       r.model.root.visible = true;
       // walk speed from movement
       const moved = Math.hypot(pose.x - r.lastPos.x, pose.z - r.lastPos.z);
@@ -582,6 +643,12 @@ export class GameScene implements Scene {
       const air = dt > 0 && Math.abs(pose.y - r.lastPos.y) / dt > 1.5;
       r.lastPos.set(pose.x, pose.y, pose.z);
       r.model.setState(alive, st?.off ?? 0);
+      r.model.setShield(alive && !!(ma[7] & 16));
+      const fx = (ma[7] & 4 ? " SLOW" : "") + (ma[7] & 8 ? " MARK" : "");
+      if (r.tag.dataset.fx !== fx) {
+        r.tag.dataset.fx = fx;
+        r.tag.textContent = r.info.name + fx;
+      }
       r.model.update(pose, alive ? r.speed : 0, dt, alive && air, this.groundAt);
       const cap = mechCapsule(r.chassis);
       r.collider.setEnabled(alive);
@@ -615,9 +682,10 @@ export class GameScene implements Scene {
     this.mySpeed += (Math.min(40, sp) - this.mySpeed) * Math.min(1, dt * 10);
     this.myLastRender.set(x, y, z);
     const pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, this.camPitch));
+    this.myModel.setShield(this.alive && !!barrier(this.myChassis, this.weapons, this.st.mode));
     this.myModel.setState(this.alive, this.weapons.reduce((mask, w, i) => (w && w.hp <= 0 ? mask | (1 << i) : mask), 0));
     this.mover.collider.setEnabled(this.alive);
-    this.myModel.update({ x, y, z, legYaw, torsoYaw: this.alive ? this.torsoRender : legYaw, pitch }, this.alive ? this.mySpeed : 0, dt, this.alive && !this.st.grounded && this.st.vy > -8, this.groundAt);
+    this.myModel.update({ x, y, z, legYaw, torsoYaw: this.alive ? this.torsoRender : legYaw, pitch, mode: this.st.mode }, this.alive ? this.mySpeed : 0, dt, this.alive && !this.st.grounded && this.st.vy > -8, this.groundAt);
     this.sun.position.set(x + SUN_OFFSET.x, y + SUN_OFFSET.y, z + SUN_OFFSET.z);
     this.sun.target.position.set(x, y, z);
   }
@@ -683,16 +751,26 @@ export class GameScene implements Scene {
     this.hud.updateWeapons(this.weapons, this.aimDist);
     this.hud.range(this.aimDist, this.aimTarget);
     const ab = this.myChassis.ability;
-    if (ab) this.hud.ability(ab.name, this.alive ? 1 - this.st.jumpCd / ab.cooldown : 0, this.alive && this.st.grounded && this.st.jumpCd <= 0);
+    if (ab) {
+      const ready = this.alive && this.st.jumpCd <= 0 && (ab.id !== "jump" || this.st.grounded);
+      this.hud.ability(ab.name, this.alive ? 1 - this.st.jumpCd / ab.cooldown : 0, ready, this.alive && this.st.mode === 1);
+    }
+    this.hud.setMode(this.myChassis, this.st.mode);
+    const meFlags = this.myFlags;
+    this.hud.effects(this.alive ? [...(this.st.slow > 0 ? ["SLOW"] : []), ...(meFlags & 8 ? ["MARKED"] : [])] : []);
     this.hud.updateDoll(this.myChassis, st?.hp ?? this.myChassis.hp, this.weapons);
     this.hud.updateLegs(wrapAngle(this.st.legYaw - this.torsoRender), wrapAngle(this.camYaw - this.torsoRender));
-    if (st && !st.alive && !this.ended) this.hud.center(`DESTROYED — redeploying in ${st.respawn}`);
-    else this.hud.center(null);
+    if (st && !st.alive && !this.ended) this.updateDeath(st.respawn);
+    this.hud.center(null);
     const mm = Math.floor(this.timeLeft / 60);
     const ss = String(this.timeLeft % 60).padStart(2, "0");
-    const timer = session.practice ? "PRACTICE" : `${mm}:${ss}`;
+    const timer = `${mm}:${ss}`;
     let score: string;
-    if (this.init.mode === "tdm") {
+    if (this.init.mode === "raid") {
+      const mine = this.live.get(this.me) ?? 0;
+      const top = Math.max(0, ...this.live.values());
+      score = `<small>SCORE</small><span>${mine}</span><small>TOP</small><span>${top}</span>`;
+    } else if (this.init.mode === "tdm") {
       score = `<span class="blue">${this.teamScores[0]}</span><small>${this.init.scoreLimit}</small><span class="red">${this.teamScores[1]}</span>`;
     } else {
       const mine = this.scores.get(this.me)?.kills ?? 0;
@@ -732,6 +810,7 @@ export class GameScene implements Scene {
       kills: this.scores.get(p.id)?.kills ?? 0,
       deaths: this.scores.get(p.id)?.deaths ?? 0,
       damage: this.scores.get(p.id)?.damage ?? 0,
+      score: this.live.get(p.id) ?? this.scores.get(p.id)?.score ?? 0,
       team: p.team,
       me: p.id === this.me,
       chassis: chassis(p.loadout.chassis).name,
@@ -739,7 +818,7 @@ export class GameScene implements Scene {
   }
 
   private refreshBoard() {
-    this.hud.board(this.boardOpen, this.scoreRows(), this.init.mode === "tdm");
+    this.hud.board(this.boardOpen, this.scoreRows(), this.init.mode);
   }
 
   // ------------------------------------------------------------------- menus
@@ -764,7 +843,7 @@ export class GameScene implements Scene {
         h("button", { class: "btn primary big", onclick: () => this.input.lock() }, deploy ? "Deploy" : "Resume"),
         h("label", { class: "field" }, h("span", { class: "label" }, "Sensitivity"), sens),
         h("label", { class: "field" }, h("span", { class: "label" }, "Swap fire buttons"), swap),
-        h(
+        isTouch ? null : h(
           "div",
           { class: "keys" },
           ...[
@@ -792,6 +871,77 @@ export class GameScene implements Scene {
         ),
       ),
     );
+  }
+
+  // ------------------------------------------------------------ redeploy
+
+  /** destroyed: the pilot picks a preset (carousel, as in the hangar) and deploys by hand once the timer is out */
+  private showDeath() {
+    this.dead = true;
+    this.input.unlock();
+    const timer = h("div", { class: "mono big" });
+    const preset = h("b", null);
+    const deploy = h("button", { class: "btn primary big", onclick: () => this.deploy() }, "Deploy") as HTMLButtonElement;
+    deploy.disabled = true;
+    this.deathUi = { timer, deploy, preset };
+    this.refreshPreset();
+    this.hud.overlay(
+      h(
+        "div",
+        { class: "panel menu-panel death" },
+        h("div", { class: "label" }, "Destroyed"),
+        timer,
+        h("div", { class: "mech-row" }, preset, h("button", { class: "btn", onclick: () => this.openPresets() }, "Change")),
+        deploy,
+      ),
+      true,
+    );
+  }
+
+  private hideDeath() {
+    this.dead = false;
+    this.deathUi = null;
+    this.carousel?.close();
+    if (!this.ended) this.hud.overlay(null);
+  }
+
+  private updateDeath(sec: number) {
+    const d = this.deathUi;
+    if (!d) return;
+    const t = sec > 0 ? `REDEPLOY ${sec}` : "READY";
+    if (d.timer.textContent !== t) d.timer.textContent = t;
+    d.deploy.disabled = sec > 0;
+  }
+
+  private refreshPreset() {
+    if (this.deathUi) this.deathUi.preset.textContent = `${settings.selectedSlot + 1} · ${chassis(settings.slots[settings.selectedSlot].chassis).name}`;
+  }
+
+  private openPresets() {
+    if (this.carousel?.isOpen) return;
+    const items = presetItems();
+    this.carousel = new CarouselOverlay(this.app.ui, {
+      title: "Preset",
+      items,
+      index: settings.selectedSlot,
+      equipped: items[settings.selectedSlot],
+      stats: PRESET_STATS,
+      build: (i) => mechPiece(settings.slots[Number(i)]),
+      onPick: (i) => {
+        settings.selectedSlot = Number(i);
+        saveSettings();
+        this.carousel = null;
+        this.refreshPreset();
+      },
+      onClose: () => (this.carousel = null),
+    });
+  }
+
+  private deploy() {
+    if (!this.deathUi || this.deathUi.deploy.disabled) return;
+    this.carousel?.close();
+    this.client.send({ t: "respawn", loadout: settings.slots[settings.selectedSlot] });
+    this.input.lock(); // the click is the gesture pointer lock needs
   }
 
   private hideMenu() {
@@ -825,6 +975,10 @@ export class GameScene implements Scene {
     this.client.onRoom = null;
     this.unsubs.forEach((u) => u());
     this.input.dispose();
+    this.carousel?.close();
+    this.npcs.dispose();
+    this.pickups.dispose();
+    this.touch?.dispose();
     this.hud.dispose();
     this.fx.dispose();
     this.mapRender.dispose();
@@ -836,7 +990,7 @@ export class GameScene implements Scene {
 }
 
 function tupleToPose(m: Snapshot["m"][number]): Pose {
-  return { x: m[1], y: m[2], z: m[3], legYaw: m[4], torsoYaw: m[5], pitch: m[6] };
+  return { x: m[1], y: m[2], z: m[3], legYaw: m[4], torsoYaw: m[5], pitch: m[6], mode: (m[7] >> 1) & 1 };
 }
 
 function esc(s: string) {

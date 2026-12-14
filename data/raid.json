@@ -1,0 +1,15 @@
+{
+  "duration": 300,
+  "firstWave": 3,
+  "waveInterval": 8,
+  "waveSize": [1, 3],
+  "baseAlive": 5,
+  "perPlayer": 3,
+  "dropHeight": 150,
+  "fallSpeed": 32,
+  "playerKill": 100,
+  "playerRemnant": 60,
+  "scrapValue": 15,
+  "scrapLife": 40,
+  "pickupRadius": 9
+}

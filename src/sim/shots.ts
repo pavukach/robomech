@@ -1,5 +1,7 @@
 import type { Loadout } from "../content/loadout";
-import type { ChassisDef, V3 } from "../content/mechs";
+import { mountActive, type ChassisDef, type V3 } from "../content/mechs";
+import { fires } from "../content/weapons";
+import { mods } from "./passives";
 import { GAME } from "../content/data";
 import type { WeaponDef } from "../content/weapons";
 import { hashRand } from "../core/rng";
@@ -42,6 +44,7 @@ export function weaponAim(fwd: V3, to: V3, yawErr: number): V3 {
 /**
  * Step all weapons for one input and produce the resulting shots.
  * Deterministic: the predicting client and the host produce identical shots.
+ * `mode` is the ability mode (MoveState.mode): which weapons are out.
  */
 export function stepWeapons(
   c: ChassisDef,
@@ -52,15 +55,26 @@ export function stepWeapons(
   pid: number,
   dt: number,
   out: Shot[] | null,
+  mode = 0,
 ): void {
   const reload = (cmd.f & F_RELOAD) !== 0;
   const yawErr = Math.abs(angleDiff(cmd.y, pose.torsoYaw));
+  const reloadSpeed = 1 + mods(c, weapons, mode).reload;
   for (let i = 0; i < weapons.length; i++) {
     const w = weapons[i];
     if (!w) continue;
+    if (!mountActive(c, i, mode)) {
+      // retracted (roll) or stowed (swap): inert. A stowed weapon comes back unloaded.
+      if (c.ability?.id === "swap") w.armed = false;
+      continue;
+    }
+    if (!w.armed) {
+      w.armed = true;
+      w.unload();
+    }
     const groups = loadout.groups[i] ?? 1;
-    const trigger = (cmd.f & groups) !== 0;
-    const n = w.step(dt, trigger, reload, w.hp <= 0);
+    const trigger = fires(w.def) && (cmd.f & groups) !== 0;
+    const n = w.step(dt, trigger, reload, w.hp <= 0, reloadSpeed);
     if (!n || !out) continue;
     const origin = mountMuzzle(c, i, pose);
     const fwd = dirFrom(pose.torsoYaw, pose.pitch);

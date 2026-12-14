@@ -11,6 +11,8 @@ export interface Pose {
   legYaw: number;
   torsoYaw: number;
   pitch: number;
+  /** ability mode (MoveState.mode): rolled up / active weapon set */
+  mode?: number;
 }
 
 export function wrapAngle(a: number): number {
@@ -71,14 +73,29 @@ export interface HitBox {
   h: V3;
 }
 
-export function hitBoxes(c: ChassisDef, p: Pose, out: HitBox[] = []): HitBox[] {
+/** a shield plate's hit box beside an arm: `out` metres outboard of the arm centre, half extents `half` */
+export type Cover = { out: number; half: V3 };
+
+export function hitBoxes(c: ChassisDef, p: Pose, out: HitBox[] = [], cover?: { larm?: Cover; rarm?: Cover }): HitBox[] {
   const d = c.dims;
   out.length = 0;
+  if (c.ability?.id === "roll" && p.mode) {
+    // rolled into a ball on the ground: legs retracted, the body is all there is
+    out.push({ comp: "torso", cx: p.x, cy: p.y + d.torso[1], cz: p.z, yaw: p.torsoYaw, h: d.torso });
+    return out;
+  }
   out.push({ comp: "legs", cx: p.x, cy: p.y + d.legBox[1], cz: p.z, yaw: p.legYaw, h: d.legBox });
   out.push({ comp: "torso", cx: p.x, cy: p.y + d.torsoY, cz: p.z, yaw: p.torsoYaw, h: d.torso });
   const l = yawRotate([d.armX, 0, 0], p.torsoYaw);
   out.push({ comp: "larm", cx: p.x + l[0], cy: p.y + d.torsoY + d.armY, cz: p.z + l[2], yaw: p.torsoYaw, h: d.arm });
   out.push({ comp: "rarm", cx: p.x - l[0], cy: p.y + d.torsoY + d.armY, cz: p.z - l[2], yaw: p.torsoYaw, h: d.arm });
+  // shields stand outboard of the arm: shots from the side hit them first, and count as hits on that arm
+  for (const [comp, side] of [["larm", 1], ["rarm", -1]] as const) {
+    const cv = cover?.[comp];
+    if (!cv) continue;
+    const o = yawRotate([side * (d.armX + cv.out), 0, 0], p.torsoYaw);
+    out.push({ comp, cx: p.x + o[0], cy: p.y + d.torsoY + d.armY, cz: p.z + o[2], yaw: p.torsoYaw, h: cv.half });
+  }
   return out;
 }
 
@@ -134,6 +151,7 @@ export function lerpPose(a: Pose, b: Pose, t: number): Pose {
     legYaw: lerpAngle(a.legYaw, b.legYaw, t),
     torsoYaw: lerpAngle(a.torsoYaw, b.torsoYaw, t),
     pitch: a.pitch + (b.pitch - a.pitch) * t,
+    mode: (t < 0.5 ? a : b).mode,
   };
 }
 

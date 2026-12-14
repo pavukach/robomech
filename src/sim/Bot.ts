@@ -20,6 +20,8 @@ export class Bot {
   private stuck = 0;
   /** deliberately standing off a target, so not moving is not being stuck */
   private holding = false;
+  /** ability key state of the previous tick: toggles need a press, so the key is released in between */
+  private abDown = false;
 
   constructor(private id: number) {}
 
@@ -46,8 +48,25 @@ export class Bot {
           this.targetId = o.info.id;
         }
       }
+      // raid: the NPC tanks are targets too (their ids are negative)
+      for (const n of sim.raid?.npcs.values() ?? []) {
+        const tp: V3 = [n.x, n.y + n.type.half[1], n.z];
+        const d = Math.hypot(tp[0] - eye[0], tp[1] - eye[1], tp[2] - eye[2]);
+        if (d < best && sim.los(eye, tp)) {
+          best = d;
+          this.targetId = -n.id;
+        }
+      }
     }
-    const t = this.targetId >= 0 ? sim.mechView(this.targetId) : null;
+    // the target as a point: a pilot's torso, or an NPC's hull
+    let t: { alive: boolean; p: V3 } | null = null;
+    if (this.targetId > 0 || (this.targetId === 0 && sim.mechView(0))) {
+      const m = sim.mechView(this.targetId);
+      if (m) t = { alive: m.alive, p: [m.st.x, m.st.y + m.chassis.dims.torsoY * 0.9, m.st.z] };
+    } else if (this.targetId < 0) {
+      const n = sim.raid?.npcs.get(-this.targetId);
+      if (n) t = { alive: true, p: [n.x, n.y + n.type.half[1], n.z] };
+    }
 
     // stuck on a wall, a tree or a ledge: change direction for a while, and jump if this chassis can
     this.markT += dt;
@@ -62,13 +81,15 @@ export class Bot {
       }
     }
     this.stuck = Math.max(0, this.stuck - dt);
-    if (this.stuck > 0) cmd.f |= F_JUMP;
+    const ab = me.chassis.ability?.id;
+    // jump and dash get the bot out of trouble; roll and swap are toggles decided below
+    let press = this.stuck > 0 && (ab === "jump" || ab === "dash");
 
     let desiredYaw = this.yaw;
     let moveX = 0;
     let moveZ = 0;
     if (t && t.alive) {
-      const tp: V3 = [t.st.x, t.st.y + t.chassis.dims.torsoY * 0.9, t.st.z];
+      const tp: V3 = t.p;
       const dx = tp[0] - eye[0];
       const dz = tp[2] - eye[2];
       const dist = Math.hypot(dx, dz);
@@ -106,6 +127,19 @@ export class Bot {
       const f: V3 = [Math.sin(this.yaw), 0, Math.cos(this.yaw)];
       cmd.a = [eye[0] + f[0] * 250, eye[1], eye[2] + f[2] * 250];
     }
+    // roll: a ball while travelling without a target, unrolled to fight. swap: set 0 is the close-range set, set 1 the long one.
+    const mode = me.st.mode;
+    if (ab === "roll") {
+      const want = t && t.alive ? 0 : 1;
+      if (mode !== want && me.st.jumpCd <= 0) press = true;
+    } else if (ab === "swap" && t && t.alive) {
+      const dist = Math.hypot(t.p[0] - me.st.x, t.p[2] - me.st.z);
+      const want = dist > 130 ? 1 : dist < 90 ? 0 : mode;
+      if (mode !== want && me.st.jumpCd <= 0) press = true;
+    }
+    if (ab === "dash" && t && t.alive && me.st.jumpCd <= 0) press = true; // dash around the target
+    if (press && !(this.abDown && (ab === "roll" || ab === "swap"))) cmd.f |= F_JUMP;
+    this.abDown = press;
     this.yaw = approachAngle(this.yaw, desiredYaw, 3 * dt);
     cmd.y = this.yaw;
     cmd.p = this.pitch;

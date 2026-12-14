@@ -35,6 +35,42 @@
     "color": "#8fa3b8"
   },
   {
+    "id": "ferret",
+    "name": "FERRET",
+    "speed": 38,
+    "legTurnRate": 7.5,
+    "torsoTurnRate": 6,
+    "ability": {
+      "id": "dash",
+      "name": "Dash",
+      "speedMul": 4,
+      "duration": 0.3,
+      "cooldown": 5
+    },
+    "hp": {
+      "torso": 1100,
+      "legs": 800
+    },
+    "dims": {
+      "legH": 7.5,
+      "legX": 1.6,
+      "legBox": [2.2, 3.75, 1.9],
+      "torsoY": 9.5,
+      "torso": [2.4, 2, 2.3],
+      "armX": 3.6,
+      "armY": -0.2,
+      "arm": [0.9, 1.6, 1.6],
+      "radius": 2.5,
+      "height": 11.5
+    },
+    "mounts": [
+      { "id": "la", "name": "Left Arm", "cls": "light", "comp": "larm", "offset": [3.6, -1.2, 1.8], "group": 1 },
+      { "id": "ra", "name": "Right Arm", "cls": "light", "comp": "rarm", "offset": [-3.6, -1.2, 1.8], "group": 1 },
+      { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [1.8, 2.7, 0.5], "group": 2 }
+    ],
+    "color": "#a8967f"
+  },
+  {
     "id": "bastion",
     "name": "BASTION",
     "speed": 28,
@@ -57,12 +93,118 @@
       "height": 15.5
     },
     "mounts": [
-      { "id": "la", "name": "Left Arm", "cls": "medium", "comp": "larm", "offset": [5.75, -2, 2.5], "group": 1 },
-      { "id": "ra", "name": "Right Arm", "cls": "medium", "comp": "rarm", "offset": [-5.75, -2, 2.5], "group": 1 },
+      { "id": "la", "name": "Left Arm", "cls": "medium", "comp": "larm", "offset": [5.75, -2, 2.5], "group": 1, "features": ["shield"] },
+      { "id": "ra", "name": "Right Arm", "cls": "medium", "comp": "rarm", "offset": [-5.75, -2, 2.5], "group": 1, "features": ["shield"] },
       { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [2.75, 3.875, 0.75], "group": 2 },
       { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-2.75, 3.875, 0.75], "group": 2 }
     ],
     "color": "#9a9480"
+  },
+  {
+    "id": "ibex",
+    "name": "IBEX",
+    "speed": 31,
+    "legTurnRate": 4.8,
+    "torsoTurnRate": 3.6,
+    "ability": {
+      "id": "jump",
+      "name": "Jump",
+      "velocity": 44,
+      "cooldown": 6
+    },
+    "hp": {
+      "torso": 1800,
+      "legs": 1300
+    },
+    "dims": {
+      "legH": 10,
+      "legX": 2.25,
+      "legBox": [3, 5, 2.4],
+      "torsoY": 13,
+      "torso": [3.6, 2.8, 3],
+      "armX": 5.2,
+      "armY": -0.4,
+      "arm": [1.25, 2.2, 2],
+      "radius": 3.5,
+      "height": 15.5
+    },
+    "mounts": [
+      { "id": "la", "name": "Left Arm", "cls": "medium", "comp": "larm", "offset": [5.2, -1.8, 2.2], "group": 1, "features": ["shield"] },
+      { "id": "ra", "name": "Right Arm", "cls": "medium", "comp": "rarm", "offset": [-5.2, -1.8, 2.2], "group": 1, "features": ["shield"] },
+      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-2.5, 3.6, 0.6], "group": 2 }
+    ],
+    "color": "#8c9a78"
+  },
+  {
+    "id": "beek",
+    "name": "BEE-K",
+    "speed": 20,
+    "legTurnRate": 3,
+    "torsoTurnRate": 3,
+    "ability": {
+      "id": "roll",
+      "name": "Roll",
+      "speedMul": 2.8,
+      "cooldown": 1.5
+    },
+    "hp": {
+      "torso": 1700,
+      "legs": 900
+    },
+    "dims": {
+      "legH": 4,
+      "legX": 2.2,
+      "legBox": [2.6, 2, 2.6],
+      "torsoY": 8,
+      "torso": [4, 4, 4],
+      "armX": 0,
+      "armY": 0,
+      "arm": [0.1, 0.1, 0.1],
+      "radius": 4,
+      "height": 12
+    },
+    "mounts": [
+      { "id": "ct", "name": "Top", "cls": "heavy", "comp": "torso", "offset": [0, 4.6, 0.4], "group": 1 },
+      { "id": "ls", "name": "Left Side", "cls": "light", "comp": "torso", "offset": [3.6, 0.8, 2.2], "group": 2 },
+      { "id": "rs", "name": "Right Side", "cls": "light", "comp": "torso", "offset": [-3.6, 0.8, 2.2], "group": 2 }
+    ],
+    "color": "#b09a58"
+  },
+  {
+    "id": "janus",
+    "name": "JANUS",
+    "speed": 26,
+    "legTurnRate": 3.6,
+    "torsoTurnRate": 3.2,
+    "ability": {
+      "id": "swap",
+      "name": "Swap",
+      "cooldown": 2
+    },
+    "hp": {
+      "torso": 1900,
+      "legs": 1350
+    },
+    "dims": {
+      "legH": 9,
+      "legX": 2.4,
+      "legBox": [3.4, 4.5, 2.5],
+      "torsoY": 12.25,
+      "torso": [3.8, 3, 3.3],
+      "armX": 5.5,
+      "armY": -0.5,
+      "arm": [1.3, 2.4, 2.2],
+      "radius": 3.7,
+      "height": 15.5
+    },
+    "mounts": [
+      { "id": "la", "name": "Left Arm", "cls": "medium", "comp": "larm", "offset": [5.5, -2, 2.4], "group": 1, "set": 0, "features": ["shield"] },
+      { "id": "ra", "name": "Right Arm", "cls": "medium", "comp": "rarm", "offset": [-5.5, -2, 2.4], "group": 1, "set": 0, "features": ["shield"] },
+      { "id": "ct", "name": "Top", "cls": "heavy", "comp": "torso", "offset": [0, 4.6, 0.2], "group": 1, "set": 1 },
+      { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [3, 3.9, 0.6], "group": 2, "set": 1 },
+      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-3, 3.9, 0.6], "group": 2, "set": 1 }
+    ],
+    "color": "#8e86a4"
   },
   {
     "id": "goliath",

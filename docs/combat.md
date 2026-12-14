@@ -10,6 +10,8 @@ Code: `src/sim/` (shared by host and predicting client), `src/scenes/GameScene.t
   - Arm → the **durability of the weapon on that arm**; arms have no HP of their own. If that weapon is already offline, the hit goes to the torso.
 - Weapons mounted on the torso (shoulders, chest) have no hit zone, so they are not damaged by hits.
 - A weapon at zero durability goes offline until respawn (HUD: `OFFLINE`).
+- **Order of modifiers** on a hit: the attacker's passive damage bonus, the LKR mark on the target (only the marker's damage), the target's passive armour; then a **barrier** (SH-HD) soaks what it can, and only the rest goes to the part ([weapons.md](weapons.md#support-weapons)).
+- A **shield** (SH-LD) adds a hit box beside its arm: hits from that side land on it first and wear its durability, protecting the torso behind it. It stops covering once destroyed.
 - Friendly fire is off in team deathmatch; self-damage is off.
 - **Lag compensation:** hitscan, projectiles and splash test targets where the shooter saw them, capped. See [netcode.md](netcode.md#lag-compensation).
 - **Damage dealt** (kills, deaths, scoreboard, the HUD's live readout, end-of-match callouts: [ui-design.md](ui-design.md#hud)) credits the attacker with what was actually removed, not the raw hit — a shot that overkills an already-low part doesn't inflate the total.
@@ -26,6 +28,6 @@ Each weapon fires along the torso's forward direction, pulled toward the camera'
 
 ## Match flow
 
-- Respawn after a short delay at the spawn furthest from living enemies.
-- A match ends at the score limit or the time limit.
+- Respawn is **manual**: after a short delay the pilot presses Deploy, at the spawn furthest from living enemies (bots redeploy by themselves). See [raid.md](raid.md#redeploying).
+- A match ends at the time limit (and at the score limit, in the modes that have one).
 - **Practice** bots turn their camera toward a target and fire once their torso has caught up.

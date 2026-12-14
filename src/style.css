@@ -39,12 +39,15 @@
 html,
 body {
   margin: 0;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
   height: 100%;
   overflow: hidden;
   background: var(--hull-0);
 }
 
 #gl {
+  touch-action: none;
   position: fixed;
   inset: 0;
   width: 100%;
@@ -711,6 +714,9 @@ input[type="range"] {
   padding: 5px 9px;
   cursor: pointer;
 }
+.chip.dis {
+  opacity: 0.45;
+}
 .chip.eq {
   color: var(--text);
 }
@@ -926,6 +932,9 @@ input[type="range"] {
 .ability.ready .bar-fill {
   background: var(--green);
 }
+.ability.active .ab-name {
+  color: var(--amber);
+}
 .hud-dmg {
   position: absolute;
   transform: translateY(-50%);
@@ -1086,6 +1095,18 @@ input[type="range"] {
   padding: 6px 16px;
   display: none;
 }
+.hud-fx {
+  position: absolute;
+  left: 50%;
+  bottom: 150px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  letter-spacing: 0.16em;
+  color: var(--yellow);
+}
 .hud-center.show {
   display: block;
 }
@@ -1186,7 +1207,8 @@ input[type="range"] {
 .part[data-level="dead"] .v {
   text-decoration: line-through;
 }
-.part.empty {
+.part.empty,
+.part.stowed {
   opacity: 0.25;
 }
 
@@ -1304,6 +1326,7 @@ input[type="range"] {
   background: var(--red);
 }
 .wrow[data-state="destroyed"],
+.wrow[data-state="stowed"],
 .wrow.empty {
   opacity: 0.35;
 }
@@ -1358,6 +1381,9 @@ tr.me td {
   align-items: center;
   justify-content: center;
   background: rgba(10, 11, 10, 0.55);
+}
+.hud-overlay.block {
+  pointer-events: auto;
 }
 .menu-panel,
 .end-panel {
@@ -1428,4 +1454,213 @@ tr.me td {
 }
 .tag.friend {
   color: var(--blue-team);
+}
+
+/* ------------------------------------------------------------------ touch */
+
+#rotate {
+  display: none;
+}
+
+html[data-touch] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+html[data-touch] #ui > .screen {
+  overflow: auto;
+}
+
+/* landscape only: portrait gets a cover (browsers that allow it are locked from JS) */
+@media (orientation: portrait) {
+  html[data-touch] #rotate {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--hull-0);
+    color: var(--amber);
+    font-family: var(--font-mono);
+    letter-spacing: 0.2em;
+  }
+}
+
+.touch {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.tc-zone {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+.touch .tc-btn {
+  touch-action: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text);
+  background: rgba(37, 41, 38, 0.82);
+  border: 1px solid var(--edge-hi);
+  border-radius: 2px;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.5);
+  padding: 0;
+}
+.touch .tc-btn.on,
+.touch .tc-btn.lit {
+  border-color: var(--amber);
+  box-shadow: inset 0 -2px 0 var(--amber);
+  transform: translateY(1px);
+}
+.tc-stick {
+  position: absolute;
+  left: max(90px, env(safe-area-inset-left));
+  bottom: 90px;
+  width: 108px;
+  height: 108px;
+  transform: translate(-50%, -50%);
+  top: auto;
+  border: 1px solid var(--edge-hi);
+  background: rgba(18, 20, 18, 0.35);
+  pointer-events: none;
+  opacity: 0.55;
+}
+.tc-stick.on {
+  top: 0;
+  bottom: auto;
+  opacity: 1;
+}
+.tc-stick i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+  background: var(--hull-3);
+  border: 1px solid var(--amber);
+}
+.tc-top {
+  position: absolute;
+  top: 8px;
+  left: max(8px, env(safe-area-inset-left));
+  display: flex;
+  gap: 4px;
+}
+.tc-top .tc-btn {
+  height: 30px;
+  padding: 0 10px;
+}
+.tc-groups {
+  position: absolute;
+  top: 46px;
+  left: max(8px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tc-grp {
+  width: 32px;
+  height: 30px;
+  font-family: var(--font-mono);
+}
+.tc-right {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: 14px;
+  width: 190px;
+  height: 170px;
+}
+.tc-right .tc-btn {
+  position: absolute;
+}
+.tc-fire {
+  right: 0;
+  bottom: 0;
+  width: 96px;
+  height: 96px;
+  font-size: 15px;
+  border-left: 4px solid var(--amber);
+}
+.tc-fire2 {
+  right: 104px;
+  bottom: 0;
+  width: 70px;
+  height: 70px;
+  border-left: 4px solid var(--red);
+}
+.tc-jump {
+  right: 104px;
+  bottom: 80px;
+  width: 70px;
+  height: 46px;
+  border-left: 4px solid var(--green);
+}
+.tc-reload {
+  right: 0;
+  bottom: 106px;
+  width: 46px;
+  height: 46px;
+  font-family: var(--font-mono);
+}
+
+/* compact HUD */
+html[data-touch] .console {
+  left: 50%;
+  right: auto;
+  bottom: 4px;
+  transform: translateX(-50%);
+  zoom: 0.55;
+}
+html[data-touch] .hud-top {
+  zoom: 0.75;
+  top: 6px;
+}
+html[data-touch] .hud-feed {
+  zoom: 0.8;
+  top: 6px;
+  right: max(8px, env(safe-area-inset-right));
+}
+html[data-touch] .hud-board {
+  zoom: 0.7;
+  top: 12%;
+}
+html[data-touch] .hud-msg {
+  top: 18%;
+}
+html[data-touch] .hud-overlay {
+  overflow: auto;
+  padding: 8px;
+}
+html[data-touch] .menu-panel,
+html[data-touch] .end-panel {
+  max-height: 100%;
+  overflow: auto;
+}
+
+/* short landscape screens: fit the menus */
+@media (max-height: 520px) {
+  .logo {
+    font-size: 36px;
+    margin-bottom: 14px;
+  }
+  .title-screen {
+    padding: 4vh 6vw;
+  }
+  .hangar-left,
+  .hangar-right {
+    top: 56px;
+    width: 280px;
+    max-height: calc(100% - 64px);
+    overflow: auto;
+  }
+  .topbar {
+    padding: 8px 14px;
+  }
 }

@@ -1,4 +1,4 @@
-import { sanitizeLoadout } from "../content/loadout";
+import { sanitizeLoadout, weaponFits } from "../content/loadout";
 import { CHASSIS } from "../content/mechs";
 import { WEAPONS } from "../content/weapons";
 import { MAPS } from "../content/maps";
@@ -151,6 +151,9 @@ export class RoomHost {
           this.broadcastRoom();
         }
         break;
+      case "respawn":
+        if (this.sim?.requestRespawn(pid, msg.loadout)) this.broadcast({ t: "roster", players: this.playerList(), scores: this.sim.scores() });
+        break;
       case "chat": {
         const text = String(msg.text ?? "").trim().slice(0, 200);
         if (text) this.chat(p.name, text);
@@ -191,7 +194,8 @@ export class RoomHost {
     const loadout = sanitizeLoadout({
       chassis: c.id,
       weapons: c.mounts.map((m) => {
-        const opts = WEAPONS.filter((w) => w.cls === m.cls);
+        // bots shoot: no passive-only or shield-only picks
+        const opts = WEAPONS.filter((w) => weaponFits(m, w) && (w.kind === "hitscan" || w.kind === "projectile" || w.kind === "barrier"));
         return opts[Math.floor(Math.random() * opts.length)].id;
       }),
     });
@@ -212,10 +216,10 @@ export class RoomHost {
     if (this.phase !== "lobby" || this.settings.fixed) return; // fixed public rooms are locked
     const next = { ...this.settings, ...s, public: this.settings.public, fixed: undefined };
     next.name = String(next.name).slice(0, 32) || "Room";
-    next.mode = next.mode === "tdm" ? "tdm" : "ffa";
+    next.mode = "raid"; // the only mode for now (ffa and tdm stay in the sim)
     if (!MAPS.some((m) => m.id === next.map)) next.map = MAPS[0].id;
     next.maxPlayers = Math.max(2, Math.min(8, Math.round(next.maxPlayers)));
-    next.scoreLimit = Math.max(1, Math.min(100, Math.round(next.scoreLimit)));
+    next.scoreLimit = 0;
     next.timeLimit = Math.max(60, Math.min(3600, Math.round(next.timeLimit)));
     this.settings = next;
     this.broadcastRoom();

@@ -139,6 +139,66 @@ export const WEAPON_MODELS: Record<WeaponModel, WeaponSpec> = {
     for (const z of [len * 0.55, len - 0.1 * s]) p.block("dark", [0.48 * s, 0.08 * s, 0.1 * s], { at: [0, 0.13 * s, z] });
   },
 
+  /**
+   * shield plate: stands outboard of the arm (+X; the renderer mirrors it on the right arm), centred on the arm
+   * box, which sits behind the hardpoint. Sized for the medium arms that have the "shield" feature.
+   */
+  shield(p, _len, s) {
+    p.block("body", [0.16 * s, 1.5 * s, 1.7 * s], { at: [0.85 * s, 0.5 * s, -0.95 * s], taper: [1, 0.85], bevel: 0.05 * s });
+    p.block("dark", [0.2 * s, 1.0 * s, 1.2 * s], { at: [0.92 * s, 0.5 * s, -0.95 * s], bevel: 0.04 * s });
+    p.block("glow", [0.05 * s, 0.8 * s, 0.07 * s], { at: [0.98 * s, 0.5 * s, -0.95 * s] });
+    p.rod("metal", 0.05 * s, [0.3 * s, 0.5 * s, -0.5 * s], [0.8 * s, 0.5 * s, -0.6 * s]);
+    p.rod("metal", 0.05 * s, [0.3 * s, 0.5 * s, -1.3 * s], [0.8 * s, 0.5 * s, -1.2 * s]);
+  },
+
+  /** barrier emitter: a squat housing under a ring and a dish */
+  dome(p, _len, s) {
+    p.block("dark", [0.7 * s, 0.35 * s, 0.9 * s], { at: [0, 0, -0.2 * s], taper: [0.85, 0.9], bevel: 0.06 * s });
+    p.rod("body", 0.3 * s, [0, 0.18 * s, -0.2 * s], [0, 0.4 * s, -0.2 * s], { sides: 8, r2: 0.4 * s });
+    p.rod("glow", 0.42 * s, [0, 0.4 * s, -0.2 * s], [0, 0.46 * s, -0.2 * s], { sides: 8 });
+    p.rod("metal", 0.04 * s, [0, 0.4 * s, -0.2 * s], [0, 0.9 * s, -0.2 * s]);
+    p.rod("glow", 0.08 * s, [0, 0.9 * s, -0.2 * s], [0, 0.98 * s, -0.2 * s], { sides: 8 });
+  },
+
+  /** cryo sprayer: fat nozzle, coolant tank on top, glowing tip */
+  cryo(p, len, s) {
+    p.block("dark", [0.36 * s, 0.34 * s, 0.9 * s], { at: [0, 0, -0.05 * s], taper: [0.9, 0.95], bevel: 0.04 * s });
+    p.rod("body", 0.17 * s, ...along(0, 0.3 * s, -0.4 * s, 0.25 * s), { sides: 8 });
+    p.rod("dark", 0.14 * s, ...along(0, 0.02 * s, 0.35 * s, len * 0.7), { sides: 8 });
+    for (let i = 0; i < 3; i++) {
+      const z = 0.5 * s + i * 0.18 * s;
+      p.rod("metal", 0.2 * s, ...along(0, 0.02 * s, z, z + 0.05 * s), { sides: 8 });
+    }
+    p.rod("metal", 0.1 * s, ...along(0, 0.02 * s, len * 0.7, len - 0.1 * s), { sides: 8, r2: 0.15 * s });
+    p.rod("glow", 0.1 * s, ...along(0, 0.02 * s, len - 0.1 * s, len), { sides: 8 });
+  },
+
+  /** designator: thin barrel under a big lens housing */
+  lock(p, len, s) {
+    p.block("dark", [0.34 * s, 0.34 * s, 0.9 * s], { at: [0, 0, -0.05 * s], bevel: 0.04 * s });
+    p.rod("metal", 0.05 * s, ...along(0, -0.03 * s, 0.35 * s, len), { sides: 5 });
+    p.rod("body", 0.2 * s, ...along(0, 0.26 * s, -0.3 * s, 0.4 * s), { sides: 8 });
+    p.rod("glow", 0.16 * s, ...along(0, 0.26 * s, 0.4 * s, 0.46 * s), { sides: 8 });
+    p.block("dark", [0.1 * s, 0.1 * s, 0.35 * s], { at: [0.22 * s, 0.1 * s, 0.1 * s], mirror: true });
+    p.rod("glow", 0.05 * s, ...along(0, -0.03 * s, len - 0.1 * s, len));
+  },
+
+  /** armour slab bolted on the hardpoint */
+  plate(p, _len, s) {
+    p.block("body", [0.8 * s, 0.5 * s, 0.8 * s], { at: [0, 0, -0.1 * s], taper: [0.8, 0.8], bevel: 0.08 * s });
+    p.block("dark", [0.5 * s, 0.1 * s, 0.5 * s], { at: [0, 0.3 * s, -0.1 * s], bevel: 0.03 * s });
+    p.block("glow", [0.05 * s, 0.05 * s, 0.05 * s], { at: [0.3 * s, 0.1 * s, 0.3 * s], mirror: true });
+  },
+
+  /** electronics box with an antenna; the glow colour tells the modules apart */
+  module(p, _len, s) {
+    p.block("dark", [0.55 * s, 0.4 * s, 0.7 * s], { at: [0, 0, -0.1 * s], bevel: 0.06 * s });
+    p.block("body", [0.4 * s, 0.1 * s, 0.5 * s], { at: [0, 0.24 * s, -0.1 * s], bevel: 0.03 * s });
+    p.rod("metal", 0.03 * s, [0.15 * s, 0.25 * s, -0.25 * s], [0.2 * s, 0.9 * s, -0.3 * s]);
+    p.block("glow", [0.3 * s, 0.06 * s, 0.06 * s], { at: [0, 0.05 * s, 0.26 * s] });
+    p.rod("glow", 0.05 * s, [0.2 * s, 0.9 * s, -0.3 * s], [0.2 * s, 0.96 * s, -0.3 * s], { sides: 5 });
+  },
+
   /** rotary gun: housing, side ammo box, six barrels */
   gatling(p, len, s) {
     p.block("dark", [0.62 * s, 0.55 * s, 0.85 * s], { at: [0, 0, -0.1 * s], bevel: 0.08 * s });

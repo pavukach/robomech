@@ -21,6 +21,10 @@ export interface MountDef {
   offset: V3;
   /** default fire group, 1..GAME.fireGroups */
   group: number;
+  /** weapon set (swap chassis): the weapon only works while this set is the active one (default 0) */
+  set?: number;
+  /** what this hardpoint can host beyond its class, e.g. "shield" (room beside the arm for a shield plate) */
+  features?: string[];
 }
 
 export interface ChassisDims {
@@ -42,12 +46,26 @@ export interface ChassisDims {
   height: number;
 }
 
-/** Special ability bound to Space. Only some mechs have one. */
+/**
+ * Special ability bound to Space. Only some mechs have one.
+ * jump: hop up on the ground. dash: short burst of speed. roll / swap: toggle a mode (`MoveState.mode`),
+ * see docs/mechs.md#abilities.
+ */
 export interface AbilityDef {
-  id: "jump";
+  id: "jump" | "dash" | "roll" | "swap";
   name: string;
-  velocity: number; // jump: initial upward speed
   cooldown: number; // seconds from activation until ready again
+  velocity?: number; // jump: initial upward speed
+  speedMul?: number; // dash, roll: speed multiplier
+  duration?: number; // dash: seconds
+}
+
+/** whether the weapon on mount `i` can fire in the given ability mode (roll: all retracted; swap: only the active set) */
+export function mountActive(c: ChassisDef, i: number, mode: number): boolean {
+  const id = c.ability?.id;
+  if (id === "roll") return mode === 0;
+  if (id === "swap") return (c.mounts[i].set ?? 0) === mode;
+  return true;
 }
 
 export interface ChassisDef {

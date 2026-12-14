@@ -1,5 +1,5 @@
 import { CHASSIS, HP_PARTS, type ChassisDef } from "../content/mechs";
-import { MIN_FALLOFF, burstDps, refillTime, shotDamage, sustainedDps, WEAPONS, type WeaponDef } from "../content/weapons";
+import { MIN_FALLOFF, burstDps, fires, refillTime, shotDamage, sustainedDps, WEAPONS, type WeaponDef } from "../content/weapons";
 import type { CarouselItem, StatDef } from "./Carousel";
 
 const maxOf = (f: (w: WeaponDef) => number) => Math.max(...WEAPONS.map(f));
@@ -12,6 +12,15 @@ export const WEAPON_STATS: StatDef[] = [
   { key: "optimal", label: "Optimal m", max: maxOf((w) => w.optimal), better: "high" },
   { key: "range", label: "Max m", max: maxOf((w) => w.range), better: "high" },
   { key: "splash", label: "Splash m", max: maxOf((w) => w.splash ?? 0), better: "high" },
+  // the rows below only exist on the weapons that have them; the carousel hides the rest
+  { key: "shield", label: "Shield pts", max: maxOf((w) => (w.kind === "barrier" ? w.clip : 0)), better: "high" },
+  { key: "slow", label: "Slow s", max: maxOf((w) => w.slow ?? 0), better: "high", fmt: (v) => v.toFixed(1) },
+  { key: "mark", label: "Mark dmg %", max: maxOf((w) => ((w.mark?.mul ?? 1) - 1) * 100), better: "high", fmt: (v) => v.toFixed(0) },
+  { key: "armour", label: "Armour %", max: maxOf((w) => (w.passive?.armour ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(0) },
+  { key: "dmgBonus", label: "Damage %", max: maxOf((w) => (w.passive?.damage ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(0) },
+  { key: "speedBonus", label: "Speed %", max: maxOf((w) => (w.passive?.speed ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(0) },
+  { key: "turnBonus", label: "Turn %", max: maxOf((w) => (w.passive?.turn ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(0) },
+  { key: "reloadBonus", label: "Reload speed %", max: maxOf((w) => (w.passive?.reload ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "hp", label: "Durability", max: maxOf((w) => w.hp), better: "high" },
 ];
 
@@ -26,27 +35,45 @@ function falloffFact(w: WeaponDef): string {
   return w.closeRange ? `${far} · ${Math.round((w.closeMul ?? 1) * 100)}% under ${w.closeRange} m` : far;
 }
 
+const pct = (v: number | undefined) => (v ? v * 100 : null);
+
 export function weaponItem(w: WeaponDef): CarouselItem<string> {
+  const shoots = fires(w);
   return {
     value: w.id,
     name: w.name,
     tag: { text: w.cls, cls: `cls-${w.cls}` },
     stats: {
-      shot: shotDamage(w),
-      burst: burstDps(w),
-      dps: sustainedDps(w),
-      clip: w.clip,
-      reload: refillTime(w),
-      optimal: w.optimal,
-      range: w.range,
-      splash: w.splash ?? 0,
+      shot: shoots ? shotDamage(w) : null,
+      burst: shoots ? burstDps(w) : null,
+      dps: shoots ? sustainedDps(w) : null,
+      clip: shoots ? w.clip : null,
+      reload: shoots || w.kind === "barrier" ? refillTime(w) : null,
+      optimal: shoots ? w.optimal : null,
+      range: shoots ? w.range : null,
+      splash: shoots && w.splash ? w.splash : null,
+      shield: w.kind === "barrier" ? w.clip : null,
+      slow: w.slow ?? null,
+      mark: w.mark ? (w.mark.mul - 1) * 100 : null,
+      armour: pct(w.passive?.armour),
+      dmgBonus: pct(w.passive?.damage),
+      speedBonus: pct(w.passive?.speed),
+      turnBonus: pct(w.passive?.turn),
+      reloadBonus: pct(w.passive?.reload),
       hp: w.hp,
     },
-    facts: [
-      ["Reload", reloadFact(w)],
-      ["Falloff", falloffFact(w)],
-      ["Delivery", w.kind === "hitscan" ? "Instant" : `Projectile ${w.projectileSpeed} m/s`],
-    ],
+    facts: shoots
+      ? [
+          ["Reload", reloadFact(w)],
+          ["Falloff", falloffFact(w)],
+          ["Delivery", w.kind === "hitscan" ? "Instant" : `Projectile ${w.projectileSpeed} m/s`],
+          ...(w.mark ? ([["Mark", `${w.mark.time} s`]] as [string, string][]) : []),
+        ]
+      : [
+          ["Type", w.kind === "shield" ? "Shield" : w.kind === "barrier" ? "Barrier" : "Passive"],
+          ...(w.kind === "barrier" ? ([["Recharge", `${w.refillRate}/s after ${w.refillDelay} s`]] as [string, string][]) : []),
+          ...(w.fit ? ([["Fits", "Shield mounts"]] as [string, string][]) : []),
+        ],
   };
 }
 

@@ -1,29 +1,18 @@
 import type { App, Scene } from "../core/app";
 import { h } from "../core/dom";
-import { currentLoadout, saveSettings, settings, SLOT_COUNT } from "../core/settings";
+import { currentLoadout, saveSettings, settings } from "../core/settings";
 import { session } from "../core/session";
 import { GAME } from "../content/data";
 import { CHASSIS, chassis } from "../content/mechs";
-import { weapon, weaponOrNull, weaponsForClass } from "../content/weapons";
-import { sanitizeLoadout, type Loadout } from "../content/loadout";
+import { fires, weapon, weaponOrNull, weaponsForClass } from "../content/weapons";
+import { sanitizeLoadout, weaponFits, type Loadout } from "../content/loadout";
 import { MechModel, PLAYER_COLORS, WeaponModel } from "../render/MechModel";
 import { Showroom } from "../render/Showroom";
 import { Spinner } from "../render/Spinner";
 import { CarouselOverlay, type Showpiece } from "../ui/Carousel";
 import { CHASSIS_STATS, chassisItem, WEAPON_STATS, weaponItem } from "../ui/statDefs";
 import { damageCurve } from "../ui/damageCurve";
-
-function mechPiece(lo: Loadout): Showpiece {
-  const c = chassis(lo.chassis);
-  const m = new MechModel(c, lo, PLAYER_COLORS[0]);
-  return {
-    root: m.root,
-    size: c.dims.height,
-    center: c.dims.height * 0.55,
-    setYaw: (y) => m.update({ x: 0, y: 0, z: 0, legYaw: y, torsoYaw: y, pitch: 0 }, 0, 0),
-    dispose: () => m.dispose(),
-  };
-}
+import { mechPiece, presetItems, PRESET_STATS } from "../ui/presets";
 
 function weaponPiece(id: string): Showpiece {
   const m = new WeaponModel(weapon(id));
@@ -68,26 +57,8 @@ export class HangarScene implements Scene {
       h(
         "div",
         { class: "panel" },
-        h("div", { class: "label" }, "Loadouts"),
-        h(
-          "div",
-          { class: "slots" },
-          ...Array.from({ length: SLOT_COUNT }, (_, i) =>
-            h(
-              "button",
-              {
-                class: `slot ${i === settings.selectedSlot ? "sel" : ""}`,
-                onclick: () => {
-                  settings.selectedSlot = i;
-                  saveSettings();
-                  this.render();
-                },
-              },
-              h("span", { class: "slot-n" }, String(i + 1)),
-              h("span", null, chassis(settings.slots[i].chassis).name),
-            ),
-          ),
-        ),
+        h("div", { class: "label" }, "Preset"),
+        h("div", { class: "mech-row" }, h("b", null, `${settings.selectedSlot + 1} · ${c.name}`), h("button", { class: "btn", onclick: () => this.pickPreset() }, "Change")),
       ),
     );
 
@@ -148,19 +119,37 @@ export class HangarScene implements Scene {
     });
   }
 
+  /** presets are chosen like everything else here: a carousel with the mech on show */
+  private pickPreset() {
+    const items = presetItems();
+    this.openCarousel({
+      title: "Preset",
+      items,
+      index: settings.selectedSlot,
+      equipped: items[settings.selectedSlot],
+      stats: PRESET_STATS,
+      build: (i) => mechPiece(settings.slots[Number(i)]),
+      onPick: (i) => {
+        settings.selectedSlot = Number(i);
+        saveSettings();
+        this.render();
+      },
+    });
+  }
+
   private pickWeapon(i: number) {
     const lo = currentLoadout();
     const m = chassis(lo.chassis).mounts[i];
-    const list = weaponsForClass(m.cls);
+    const list = weaponsForClass(m.cls); // all of the class: the ones that do not fit this hardpoint show as incompatible
     const cur = weaponOrNull(lo.weapons[i]);
     this.openCarousel({
       title: `${m.name} · ${m.cls}`,
-      items: list.map(weaponItem),
+      items: list.map((w) => ({ ...weaponItem(w), disabled: weaponFits(m, w) ? undefined : "Incompatible" })),
       index: Math.max(0, list.findIndex((w) => w.id === cur?.id)),
       equipped: cur ? weaponItem(cur) : null,
       stats: WEAPON_STATS,
       build: weaponPiece,
-      chart: (id, eq) => damageCurve(weapon(id), weaponOrNull(eq)),
+      chart: (id, eq) => (fires(weapon(id)) ? damageCurve(weapon(id), weaponOrNull(eq)) : null),
       onPick: (id) => {
         lo.weapons[i] = id;
         this.commit(lo);

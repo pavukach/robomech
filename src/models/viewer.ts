@@ -1,7 +1,7 @@
 /**
  * Dev-only model viewer: `npm run dev`, open /models.html. Edits to src/models/ hot-reload.
- * Query: show=mechs|weapons|<chassis id>, w=<n> (n-th weapon of each class on the mechs),
- * walk=1, pitch=<rad>, yaw=<deg>, dead=1, cam=<deg> (camera orbit angle), zoom=<x>.
+ * Query: show=mechs|weapons|npcs|<chassis id>, w=<n> (n-th weapon of each class on the mechs),
+ * walk=1, mode=1 (rolled up / second weapon set), pitch=<rad>, yaw=<deg>, dead=1, cam=<deg> (camera orbit angle), zoom=<x>.
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -9,6 +9,8 @@ import { CHASSIS, chassis, MECH_SCALE as K } from "../content/mechs";
 import { WEAPONS, weaponsForClass, type MountClass } from "../content/weapons";
 import { MechModel, PLAYER_COLORS, WeaponModel } from "../render/MechModel";
 import { Showroom } from "../render/Showroom";
+import { NPCS } from "../content/npcs";
+import { npcGroup } from "../render/Npcs";
 
 const q = new URLSearchParams(location.search);
 const show = q.get("show") ?? "mechs";
@@ -19,6 +21,7 @@ const yaw = (Number(q.get("yaw") ?? 0) * Math.PI) / 180;
 const dead = q.get("dead") === "1";
 const camAngle = (Number(q.get("cam") ?? 25) * Math.PI) / 180;
 const zoom = Number(q.get("zoom") ?? 1);
+const mode = Number(q.get("mode") ?? 0);
 
 const canvas = document.getElementById("gl") as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -59,6 +62,16 @@ if (show === "weapons") {
   label.textContent = classes.map((c) => `${c}: ${WEAPONS.filter((w) => w.cls === c).map((w) => w.name).join(", ")}`).reverse().join("\n");
   size = 13;
   centreY = 2.8;
+} else if (show === "npcs") {
+  NPCS.forEach((n, i) => {
+    const g = npcGroup(n, i === 0);
+    g.position.set((i - 1) * 22, 0, 0);
+    g.rotation.y = 0.6 + yaw;
+    room.stage.add(g);
+  });
+  label.textContent = NPCS.map((n) => `${n.name}: ${n.weapon}, ${n.hp} hp`).join("\n");
+  size = 22;
+  centreY = 6;
 } else {
   const ids = show === "mechs" ? CHASSIS.map((c) => c.id) : [show];
   ids.forEach((id, i) => {
@@ -93,7 +106,7 @@ renderer.setAnimationLoop(() => {
   last = now;
   for (const m of mechs) {
     const speed = walk ? 20 : 0;
-    m.update({ x: m.root.userData.x, y: 0, z: 0, legYaw: yaw, torsoYaw: yaw, pitch }, speed, dead ? 0.5 : dt);
+    m.update({ x: m.root.userData.x, y: 0, z: 0, legYaw: yaw, torsoYaw: yaw, pitch, mode }, speed, dead ? 0.5 : dt);
   }
   controls.update();
   renderer.render(room.scene, cam);

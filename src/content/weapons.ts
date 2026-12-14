@@ -12,13 +12,39 @@ export type MountClass = "light" | "medium" | "heavy";
  */
 export type ReloadKind = "full" | "partial";
 
-export type WeaponModel = "smg" | "laser" | "seer" | "revolver" | "pod" | "salvo" | "plasma" | "cannon" | "twin" | "rail" | "gatling";
+export type WeaponModel =
+  | "smg" | "laser" | "seer" | "revolver" | "pod" | "salvo" | "plasma" | "cannon" | "twin" | "rail" | "gatling"
+  | "shield" | "dome" | "cryo" | "lock" | "plate" | "module";
+
+/**
+ * hitscan / projectile: shoot. shield: no fire, a plate that covers an arm's side and soaks hits with its durability.
+ * barrier: no fire, a passive bubble: incoming damage drains its ammo first. passive: no fire, a flat bonus while it is online.
+ */
+export type WeaponKind = "hitscan" | "projectile" | "shield" | "barrier" | "passive";
+
+/** bonuses of an online passive weapon, as fractions (0.06 = 6 %). Summed over all of a mech's passives. */
+export interface Passive {
+  armour?: number; // damage taken
+  damage?: number; // damage dealt
+  speed?: number; // movement speed
+  turn?: number; // leg and torso turn rates
+  reload?: number; // reload and recharge speed
+}
 
 export interface WeaponDef {
   id: string;
   name: string;
   cls: MountClass;
-  kind: "hitscan" | "projectile";
+  kind: WeaponKind;
+  /** hardpoint feature this weapon needs (see MountDef.features); without it the weapon does not fit */
+  fit?: string;
+  /** shield: a box outboard of the arm that hits land on first. `out` = distance from the arm centre, `half` = half extents */
+  cover?: { out: number; half: [number, number, number] };
+  /** a hit slows the target for this many seconds (refreshed by every hit) */
+  slow?: number;
+  /** a hit marks the target: this mech's damage to it is multiplied for `time` seconds */
+  mark?: { time: number; mul: number };
+  passive?: Passive;
   damage: number; // per pellet / projectile, at full strength
   pellets: number; // projectiles or rays per shot
   spread: number; // degrees (cone half-angle)
@@ -68,6 +94,9 @@ export function weapon(id: string): WeaponDef {
 export function weaponOrNull(id: string | null | undefined): WeaponDef | null {
   return id ? byId.get(id) ?? null : null;
 }
+
+/** shoots (as opposed to shield, barrier, passive) */
+export const fires = (w: WeaponDef): boolean => w.kind === "hitscan" || w.kind === "projectile";
 
 export function weaponsForClass(cls: MountClass): WeaponDef[] {
   return WEAPONS.filter((w) => w.cls === cls);

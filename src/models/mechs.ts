@@ -256,6 +256,206 @@ const goliath: MechSpec = {
   },
 };
 
+
+// ---------------------------------------------------------------------------
+// FERRET: light dasher. Human legs, low swept wedge body, twin dash boosters, slim arm pods.
+// ---------------------------------------------------------------------------
+const ferret: MechSpec = {
+  leg: { knee: 1, thigh: -0.4, shin: 0.8, ratio: 1, ankle: 0.3 },
+
+  hips(p, c) {
+    const x = c.dims.legX;
+    p.block("dark", [x * 2 - 0.2, 0.4, 0.6], { at: [0, 0, 0], bevel: 0.08 });
+  },
+
+  thigh(p, len) {
+    p.rod("dark", 0.2, [-0.26, 0, 0], [0.26, 0, 0], { sides: 8 });
+    p.block("body", [0.3, len, 0.38], { at: [0, -len / 2, 0], taper: [1.3, 1.2], bevel: 0.06 });
+  },
+
+  shin(p, len) {
+    p.rod("dark", 0.16, [-0.22, 0, 0], [0.22, 0, 0], { sides: 8 });
+    p.block("body", [0.26, len, 0.3], { at: [0, -len / 2, -0.02], taper: [1.3, 1.4], bevel: 0.05 });
+    p.block("accent", [0.3, len * 0.3, 0.12], { at: [0, -len * 0.4, 0.18], bevel: 0.03 });
+    p.rod("dark", 0.12, [-0.18, -len, 0], [0.18, -len, 0], { sides: 8 });
+  },
+
+  foot(p) {
+    p.block("dark", [0.3, 0.25, 0.3], { at: [0, -0.1, 0], bevel: 0.05 });
+    p.block("body", [0.4, 0.15, 0.85], { at: [0, -0.22, 0.2], taper: [0.8, 0.6], shift: [0, -0.05], bevel: 0.04 });
+  },
+
+  torso(p, c) {
+    // swept wedge: wide at the back, nose pointing forward
+    p.hull("body", [
+      [-0.85, -0.55, -0.9], [0.85, -0.55, -0.9], [-0.85, 0.5, -0.9], [0.85, 0.5, -0.9],
+      [-0.45, -0.5, 1.0], [0.45, -0.5, 1.0], [-0.3, 0.1, 1.0], [0.3, 0.1, 1.0],
+    ]);
+    p.block("accent", [1.75, 0.18, 0.5], { at: [0, 0.42, -0.65], bevel: 0.04 });
+    p.panel("glass", [[-0.28, 0.12, 0.99], [0.28, 0.12, 0.99], [0.4, 0.4, 0.2], [-0.4, 0.4, 0.2]], 0.05);
+    // dash boosters: two big nozzles at the back
+    for (const s of [1, -1]) {
+      p.rod("dark", 0.3, [s * 0.5, 0, -0.85], [s * 0.5, 0, -1.4], { sides: 8, r2: 0.38 });
+      p.rod("glass", 0.26, [s * 0.5, 0, -1.38], [s * 0.5, 0, -1.43], { sides: 8 });
+    }
+    p.rod("dark", 0.03, [0.6, 0.5, -0.5], [0.7, 1.3, -0.7], { sides: 4 });
+    p.rod("dark", 0.17, [0.7, 0, -0.1], [c.dims.armX - 0.3, 0, -0.1], { sides: 8, mirror: true });
+    pylons(p, c, 0.45, 0.2);
+  },
+
+  arm(p, c, m) {
+    wisp.arm(p, c, m);
+  },
+};
+
+// ---------------------------------------------------------------------------
+// IBEX: medium jumper. Reverse-joint legs on big springs, narrow chest, jump pack on the back.
+// ---------------------------------------------------------------------------
+const ibex: MechSpec = {
+  leg: { knee: -1, thigh: 0.5, shin: -1.0, ratio: 1.1, ankle: 0.4 },
+
+  hips(p, c) {
+    const x = c.dims.legX;
+    p.block("dark", [x * 2 - 0.3, 0.55, 0.8], { at: [0, -0.05, 0], bevel: 0.1 });
+    p.block("body", [0.7, 0.45, 0.4], { at: [0, -0.2, 0.3], taper: [1.3, 1], bevel: 0.06 });
+  },
+
+  thigh(p, len) {
+    p.rod("dark", 0.26, [-0.34, 0, 0], [0.34, 0, 0], { sides: 8 });
+    p.block("body", [0.42, len, 0.5], { at: [0, -len / 2, 0], taper: [1.3, 1.3], bevel: 0.08 });
+    p.rod("metal", 0.07, [0.28, -0.2, 0.28], [0.26, -len + 0.2, 0.2]);
+  },
+
+  shin(p, len) {
+    p.rod("dark", 0.2, [-0.28, 0, 0], [0.28, 0, 0], { sides: 8 });
+    p.block("body", [0.3, len, 0.34], { at: [0, -len / 2, 0], taper: [1.3, 1.5], bevel: 0.06 });
+    // the spring: a piston down the front of the shin
+    p.rod("metal", 0.08, [0, -0.2, -0.26], [0, -len * 0.9, -0.16]);
+    p.rod("dark", 0.14, [0, -0.5, -0.24], [0, -len * 0.6, -0.2], { sides: 8 });
+    p.rod("dark", 0.15, [-0.2, -len, 0], [0.2, -len, 0], { sides: 8 });
+  },
+
+  foot(p) {
+    p.block("dark", [0.34, 0.28, 0.4], { at: [0, -0.1, 0], bevel: 0.05 });
+    for (const s of [1, -1]) p.block("body", [0.2, 0.18, 0.85], { at: [s * 0.14, -0.3, 0.4], rot: [0, s * 0.2, 0], taper: [0.7, 0.6], shift: [0, -0.1], bevel: 0.04 });
+    p.block("dark", [0.16, 0.16, 0.5], { at: [0, -0.3, -0.3], taper: [0.7, 0.5], bevel: 0.03 });
+  },
+
+  torso(p, c) {
+    const d = c.dims;
+    p.block("dark", [1.4, 0.6, 1.1], { at: [0, -0.8, 0], bevel: 0.1 });
+    const chest = { at: [0, 0.1, 0] as V3, taper: [1.2, 1.1] as [number, number], bevel: 0.18 };
+    p.block("body", [1.9, 1.5, 1.7], chest);
+    p.band("accent", [1.9, 1.5, 1.7], chest, 0.12, 0.28, 0.03);
+    p.block("body", [0.8, 0.55, 0.8], { at: [0, 0.95, 0.5], taper: [0.8, 0.8], bevel: 0.08 });
+    p.block("glass", [0.6, 0.12, 0.08], { at: [0, 1.0, 0.92] });
+    // jump pack: a rack with two tall pistons
+    p.block("dark", [1.5, 1.2, 0.6], { at: [0, 0.1, -1.1], taper: [0.9, 0.9], bevel: 0.08 });
+    for (const s of [1, -1]) {
+      p.rod("metal", 0.17, [s * 0.5, -0.6, -1.15], [s * 0.5, 0.9, -1.2], { sides: 8 });
+      p.rod("dark", 0.22, [s * 0.5, -0.6, -1.15], [s * 0.5, -0.1, -1.17], { sides: 8 });
+      p.rod("glass", 0.14, [s * 0.5, -0.85, -1.15], [s * 0.5, -0.6, -1.15], { sides: 8, r2: 0.2 });
+    }
+    p.rod("dark", 0.26, [1.1, 0.35, -0.1], [d.armX - 0.3, 0.35, -0.1], { sides: 8, mirror: true });
+    const pauldron = { at: [d.armX, 0.85, -0.1] as V3, taper: [0.75, 0.85] as [number, number], bevel: 0.1, mirror: true };
+    p.block("body", [1.1, 0.5, 1.3], pauldron);
+    pylons(p, c, 0.95, 0.22);
+  },
+
+  arm(p, c, m) {
+    const [ay, az] = armCentre(c, m);
+    const fore = { at: [0, ay + 0.1, az + 0.15] as V3, taper: [0.85, 0.9] as [number, number], bevel: 0.1 };
+    p.block("body", [0.85, 0.8, 1.4], fore);
+    p.band("accent", [0.85, 0.8, 1.4], fore, 0.5, 0.75, 0.03);
+    p.block("dark", [0.5, 0.2, 0.95], { at: [0, ay - 0.35, az + 0.45], bevel: 0.05 });
+    p.rod("dark", 0.22, [-0.32, ay + 0.2, az - 0.55], [0.32, ay + 0.2, az - 0.55], { sides: 8 });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// JANUS: weapon swapper. Bastion's legs; two faces (visors front and back), arms for one set, a roof rack for the other.
+// ---------------------------------------------------------------------------
+const janus: MechSpec = {
+  ...bastion,
+
+  torso(p, c) {
+    const d = c.dims;
+    p.block("dark", [1.6, 0.7, 1.3], { at: [0, -0.85, 0], bevel: 0.1 });
+    const chest = { at: [0, 0.1, 0] as V3, taper: [1.2, 1.1] as [number, number], bevel: 0.2 };
+    p.block("body", [2.2, 1.7, 2.0], chest);
+    p.band("accent", [2.2, 1.7, 2.0], chest, 0.1, 0.26, 0.03);
+    // two faces
+    for (const s of [1, -1]) {
+      p.block("body", [0.95, 0.6, 0.5], { at: [0, 0.75, s * 0.95], taper: [0.85, 0.7], bevel: 0.08 });
+      p.block("glass", [0.7, 0.13, 0.08], { at: [0, 0.8, s * 1.24] });
+    }
+    // roof rack: where the second weapon set is stowed
+    p.block("dark", [1.5, 0.35, 1.4], { at: [0, 1.0, 0.05], bevel: 0.06 });
+    p.rod("metal", 0.05, [-0.7, 1.2, -0.65], [0.7, 1.2, -0.65]);
+    p.rod("metal", 0.05, [-0.7, 1.2, 0.75], [0.7, 1.2, 0.75]);
+    p.rod("dark", 0.28, [1.2, 0.4, -0.1], [d.armX - 0.3, 0.4, -0.1], { sides: 8, mirror: true });
+    const pauldron = { at: [d.armX, 0.9, -0.1] as V3, taper: [0.75, 0.85] as [number, number], bevel: 0.1, mirror: true };
+    p.block("body", [1.2, 0.5, 1.4], pauldron);
+    p.band("accent", [1.2, 0.5, 1.4], pauldron, 0, 0.4, 0.03);
+    pylons(p, c, 1.2, 0.22);
+  },
+};
+
+// ---------------------------------------------------------------------------
+// BEE-K: a ball on stub legs. The top and side weapons and the legs pull into it to roll.
+// ---------------------------------------------------------------------------
+/** low-poly sphere: four rings of ten points and two poles */
+function ball(p: Parts, mat: "body" | "dark", r: number) {
+  const pts: V3[] = [[0, -r, 0], [0, r, 0]];
+  for (const lat of [-0.95, -0.35, 0.35, 0.95]) {
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      pts.push([Math.cos(a) * r * Math.cos(lat), Math.sin(lat) * r, Math.sin(a) * r * Math.cos(lat)]);
+    }
+  }
+  p.hull(mat, pts);
+}
+
+const beek: MechSpec = {
+  leg: { knee: 1, thigh: -0.3, shin: 0.6, ratio: 1, ankle: 0.3 },
+
+  hips(p, c) {
+    const x = c.dims.legX;
+    p.block("dark", [x * 2 - 0.3, 0.4, 0.7], { at: [0, 0, 0], bevel: 0.08 });
+  },
+
+  thigh(p, len) {
+    p.rod("dark", 0.26, [-0.34, 0, 0], [0.34, 0, 0], { sides: 8 });
+    p.block("body", [0.5, len, 0.55], { at: [0, -len / 2, 0], taper: [1.2, 1.2], bevel: 0.08 });
+  },
+
+  shin(p, len) {
+    p.rod("dark", 0.2, [-0.3, 0, 0], [0.3, 0, 0], { sides: 8 });
+    p.block("body", [0.44, len, 0.46], { at: [0, -len / 2, 0], taper: [1.2, 1.2], bevel: 0.08 });
+    p.rod("dark", 0.17, [-0.24, -len, 0], [0.24, -len, 0], { sides: 8 });
+  },
+
+  foot(p) {
+    p.block("dark", [0.4, 0.28, 0.4], { at: [0, -0.1, 0], bevel: 0.06 });
+    p.block("body", [0.6, 0.2, 0.9], { at: [0, -0.2, 0.15], taper: [0.85, 0.75], shift: [0, -0.05], bevel: 0.05 });
+  },
+
+  torso(p, c) {
+    const r = c.dims.torso[1];
+    ball(p, "body", r);
+    // equator stripe, visor, and the sockets the weapons pull back into
+    p.rod("accent", r * 1.02, [0, -0.1, 0], [0, 0.1, 0], { sides: 10 });
+    p.block("glass", [r * 0.8, r * 0.22, 0.1], { at: [0, r * 0.3, r * 0.92], rot: [-0.25, 0, 0] });
+    for (const m of c.mounts) {
+      const [x, y, z] = m.offset;
+      if (m.cls === "heavy") p.block("dark", [0.75, 0.3, 0.75], { at: [x, r - 0.05, z], bevel: 0.05 });
+      else p.block("dark", [0.35, 0.35, 0.5], { at: [x * 0.88, y, z * 0.7], bevel: 0.05 });
+    }
+  },
+
+  arm() {},
+};
+
 /**
  * Quad on the sloped front face of a tapered block, for visors.
  * `f0..f1`: bottom..top fraction of the face, `wk`: width fraction.
@@ -270,4 +470,4 @@ function slopeQuad(size: V3, at: V3, tx: number, tz: number, sz: number, f0: num
   return [pt(f0, 1), pt(f0, -1), pt(f1, -1), pt(f1, 1)];
 }
 
-export const MECH_MODELS: Record<string, MechSpec> = { wisp, bastion, goliath };
+export const MECH_MODELS: Record<string, MechSpec> = { wisp, ferret, bastion, ibex, janus, beek, goliath };

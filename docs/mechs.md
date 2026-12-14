@@ -6,13 +6,32 @@ Numbers: `data/mechs.json`. Code: `src/content/mechs.ts`, `src/sim/movement.ts`.
 
 | id | Role |
 |---|---|
-| `wisp` | Light: fastest, turns quickest, the only one with an ability (jump). Fewest hardpoints, light arms, one medium shoulder. |
-| `bastion` | Medium: balanced. Medium arms, light shoulders. |
-| `goliath` | Heavy: slow, most HP, heavy arms, medium shoulders and a light chest weapon. |
+| `wisp` | Light: fastest, turns quickest. Jump. Fewest hardpoints, light arms, one medium shoulder. |
+| `ferret` | Light: dasher. Dash. Three light hardpoints and little HP. |
+| `bastion` | Medium: balanced, no ability. Medium arms, light shoulders. |
+| `ibex` | Medium: jumper. A lower, longer jump than Wisp's. Medium arms and one light shoulder, less HP than Bastion. |
+| `beek` | Medium: a ball on stub legs. Roll. One heavy weapon on top and two light ones on the sides. |
+| `janus` | Medium: weapon swapper. Swap between two sets of weapons. |
+| `goliath` | Heavy: slow, most HP, heavy arms, medium shoulders and a light chest weapon. No ability. |
 
 Height (10–20 m, see [Scale](game-design.md#scale)), hitbox size, HP and turn rates all grow with class; speed shrinks (the heavier the slower). Bots have no stats of their own: they use their chassis.
 
+## Abilities
+
+An ability is bound to **Space** and shares one cooldown (`ability.cooldown` in `data/mechs.json`). The sim runs it in `stepMove`, so host and predicting client agree; the ability mode and the key state travel with the movement state ([netcode.md](netcode.md#wire-format)).
+
+| Ability | Effect |
+|---|---|
+| **Jump** | On the ground: launch upwards. Not with broken legs. |
+| **Dash** | A short, committed burst of speed in the direction you are moving (or looking, if standing). Works in the air; steering is locked for its duration. Not with broken legs. |
+| **Roll** | Toggle. Legs and **every weapon retract** and the mech becomes a ball that rolls at a multiple of its speed in whatever direction it is pushed, with no turning penalty, and unaffected by broken legs. Hits on a ball land on the body only, and the ball sits on the ground. Press again to stand and re-arm: weapons keep their ammo. The cooldown stops it flickering. |
+| **Swap** | Toggle between two weapon sets (`set` 0 or 1 on each hardpoint). Only the active set can fire. **A set brought out is unloaded** and reloads from empty, so a swap costs a full reload: it is balanced around fighting with one set, with the other as a change of plan. Damage to a stowed weapon still wears it down. |
+
+Bots use them: jump and dash to get unstuck, dash around a target, roll while travelling and unroll to fight, swap to the long set beyond about 130 m and back inside 90 m.
+
 ## Hardpoints
+
+A hardpoint may also have **features** (`features` in `data/mechs.json`), things it can host beyond its class. `shield` marks an arm with room beside it for a shield plate; a weapon that needs a feature doesn't fit hardpoints without it (the hangar shows it as incompatible). Passive and support weapons fit by class.
 
 Each hardpoint has a **class** (light / medium / heavy), a **mount** (arm or torso) and a default fire group. Arms carry the biggest weapons of their chassis. See [weapons.md](weapons.md#fire-groups) for groups.
 

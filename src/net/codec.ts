@@ -2,14 +2,16 @@
  * Everything else stays JSON, including destroy/init cuts: [vertex id, total depth in cm][]. Decoding returns the same object shapes as protocol.ts, so
  * game code never sees the wire format. Layouts (little endian):
  *
- * snapshot: u8 type | u32 k | i32 a | u16 time | u16 nMech | mech* | u8 hasMe [me] | u16 nFx | fx*
- *   mech:   u16 id | i16 x,y,z (cm) | u16 legYaw,torsoYaw | i16 pitch (1e-4 rad) | u8 alive
- *           | u16 hpTorso,hpLegs | u8 offline-weapons mask | u8 respawn            = 21 B
- *   me:     f64 x,y,z,ly,ty,vy,jc | u8 grounded | u8 nW | weapon*
+ * snapshot: u8 type | u32 k | i32 a | u16 time | u16 nMech | mech* | u8 hasMe [me] | u16 nFx | fx* | u16 nNpc | npc* | u16 nPickup | pickup*
+ *   npc:    u16 id | u8 type | i16 x,y,z (cm) | u16 yaw | u16 hp | u8 flags       pickup: u16 id | i16 x,y,z (cm) | u8 kind
+ *   mech:   u16 id | i16 x,y,z (cm) | u16 legYaw,torsoYaw | i16 pitch (1e-4 rad) | u8 flags (bit 0 alive, 1 ability mode, 2 slowed, 3 marked, 4 barrier up)
+ *           | u16 hpTorso,hpLegs | u8 offline-weapons mask | u8 respawn | u16 score   = 23 B
+ *   me:     f64 x,y,z,ly,ty,vy,jc,slow | u8 flags (bit 0 grounded, bit 1 ability key held, bit 2 ability mode) | u8 nW | weapon*
  *           (exact: reconciliation replays inputs from this state, and even float32 rounding
  *            flips character-controller decisions, causing visible corrections)
- *   weapon: u8 present | u16 ammo | u8 state | u16 timer | i16 cooldown | u16 sinceFire | u16 refillAcc (ms / 1e-3) | u16 hp
+ *   weapon: u8 present | u16 ammo | u8 state | u16 timer | i16 cooldown | u16 sinceFire | u16 refillAcc (ms / 1e-3) | u16 hp | u8 armed
  *   fx "h": u8 0 | u16 mech | u8 mount | i16 end x,y,z (2 cm)
+ *   fx "n": u8 2 | u8 weapon index | u16 npc | i16 origin x,y,z (cm) | i16 dir x,y,z (/32767)
  *   fx "p": u8 1 | u16 mech | u8 mount | u32 seq | u8 pellet | i16 origin x,y,z (cm) | i16 dir x,y,z (/32767)
  * inputs:   u8 type | u8 n | cmd*
  *   cmd:    u32 s | f32 mx,mz,y,p | u8 f | f32 aim x,y,z | f32 rt                    = 37 B
@@ -146,11 +148,12 @@ function encodeSnapshot(s: Snapshot): ArrayBuffer {
     w.u16(m[9]);
     w.u8(m[10]);
     w.u8(m[11]);
+    w.u16(m[12]);
   }
   const me = s.me;
   w.u8(me ? 1 : 0);
   if (me) {
-    for (const x of [me.x, me.y, me.z, me.ly, me.ty, me.vy, me.jc]) w.f64(x);
+    for (const x of [me.x, me.y, me.z, me.ly, me.ty, me.vy, me.jc, me.sl]) w.f64(x);
     w.u8(me.g);
     w.u8(me.w.length);
     for (const ws of me.w) {
@@ -163,11 +166,18 @@ function encodeSnapshot(s: Snapshot): ArrayBuffer {
       w.u16(Math.min(ws[4], 60) * 1000); // only compared against refill delays of a few seconds
       w.u16(ws[5] * 1000);
       w.u16(ws[6]);
+      w.u8(ws[7] ?? 1);
     }
   }
   w.u16(s.fx.length);
   for (const f of s.fx) {
-    if (f[0] === "h") {
+    if (f[0] === "n") {
+      w.u8(2);
+      w.u8(f[1]);
+      w.u16(f[2]);
+      for (let i = 3; i < 6; i++) w.i16((f[i] as number) * POS);
+      for (let i = 6; i < 9; i++) w.i16((f[i] as number) * DIR);
+    } else if (f[0] === "h") {
       w.u8(0);
       w.u16(f[1]);
       w.u8(f[2]);
@@ -181,6 +191,21 @@ function encodeSnapshot(s: Snapshot): ArrayBuffer {
       for (let i = 5; i < 8; i++) w.i16((f[i] as number) * POS);
       for (let i = 8; i < 11; i++) w.i16((f[i] as number) * DIR);
     }
+  }
+  w.u16(s.npc.length);
+  for (const n of s.npc) {
+    w.u16(n[0]);
+    w.u8(n[1]);
+    for (let i = 2; i < 5; i++) w.i16(n[i] * POS);
+    w.u16(angOut(n[5]));
+    w.u16(n[6]);
+    w.u8(n[7]);
+  }
+  w.u16(s.pk.length);
+  for (const p of s.pk) {
+    w.u16(p[0]);
+    for (let i = 1; i < 4; i++) w.i16(p[i] * POS);
+    w.u8(p[4]);
   }
   return w.done();
 }
@@ -204,25 +229,30 @@ function decodeSnapshot(r: Reader): Snapshot {
       r.u16(),
       r.u8(),
       r.u8(),
+      r.u16(),
     ]);
   }
-  const s: Snapshot = { t: "s", k, a, m, fx: [], time };
+  const s: Snapshot = { t: "s", k, a, m, fx: [], npc: [], pk: [], time };
   if (r.u8()) {
-    const [x, y, z, ly, ty, vy, jc] = [r.f64(), r.f64(), r.f64(), r.f64(), r.f64(), r.f64(), r.f64()];
+    const [x, y, z, ly, ty, vy, jc, sl] = [r.f64(), r.f64(), r.f64(), r.f64(), r.f64(), r.f64(), r.f64(), r.f64()];
     const g = r.u8();
     const w: number[][] = [];
     for (let n = r.u8(); n > 0; n--) {
       if (!r.u8()) w.push([]);
-      else w.push([r.u16(), r.u8(), r.u16() / 1000, r.i16() / 1000, r.u16() / 1000, r.u16() / 1000, r.u16()]);
+      else w.push([r.u16(), r.u8(), r.u16() / 1000, r.i16() / 1000, r.u16() / 1000, r.u16() / 1000, r.u16(), r.u8()]);
     }
-    s.me = { x, y, z, ly, ty, vy, g, jc, w };
+    s.me = { x, y, z, ly, ty, vy, g, jc, sl, w };
   }
   for (let n = r.u16(); n > 0; n--) {
     let f: Fx;
-    if (r.u8() === 0) f = ["h", r.u16(), r.u8(), r.i16() / FX_END, r.i16() / FX_END, r.i16() / FX_END];
+    const kind = r.u8();
+    if (kind === 2) f = ["n", r.u8(), r.u16(), r.i16() / POS, r.i16() / POS, r.i16() / POS, r.i16() / DIR, r.i16() / DIR, r.i16() / DIR];
+    else if (kind === 0) f = ["h", r.u16(), r.u8(), r.i16() / FX_END, r.i16() / FX_END, r.i16() / FX_END];
     else f = ["p", r.u16(), r.u8(), r.u32(), r.u8(), r.i16() / POS, r.i16() / POS, r.i16() / POS, r.i16() / DIR, r.i16() / DIR, r.i16() / DIR];
     s.fx.push(f);
   }
+  for (let n = r.u16(); n > 0; n--) s.npc.push([r.u16(), r.u8(), r.i16() / POS, r.i16() / POS, r.i16() / POS, angIn(r.u16()), r.u16(), r.u8()]);
+  for (let n = r.u16(); n > 0; n--) s.pk.push([r.u16(), r.i16() / POS, r.i16() / POS, r.i16() / POS, r.u8()]);
   return s;
 }
 

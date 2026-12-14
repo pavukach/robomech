@@ -1,4 +1,5 @@
 import type { GameMode, RoomSettings } from "../net/protocol";
+import { RAID } from "./npcs";
 
 /**
  * Fixed public rooms: always listed in the lobby, settings locked. The first pilot to enter an
@@ -15,10 +16,10 @@ export interface PublicRoom {
 }
 
 export const PUBLIC_ROOMS: PublicRoom[] = [
-  { code: "PUB-ALPHA", name: "Alpha", mode: "ffa", map: "highlands" },
-  { code: "PUB-BRAVO", name: "Bravo", mode: "ffa", map: "badlands" },
-  { code: "PUB-CHARLIE", name: "Charlie", mode: "tdm", map: "highlands" },
-  { code: "PUB-DELTA", name: "Delta", mode: "tdm", map: "badlands" },
+  { code: "PUB-ALPHA", name: "Alpha", mode: "raid", map: "highlands" },
+  { code: "PUB-BRAVO", name: "Bravo", mode: "raid", map: "badlands" },
+  { code: "PUB-CHARLIE", name: "Charlie", mode: "raid", map: "highlands" },
+  { code: "PUB-DELTA", name: "Delta", mode: "raid", map: "badlands" },
 ];
 
 export const PUBLIC_MAX_PLAYERS = 8;
@@ -31,7 +32,7 @@ export function publicRoomSettings(r: PublicRoom): RoomSettings {
     maxPlayers: PUBLIC_MAX_PLAYERS,
     public: true,
     fixed: r.code,
-    scoreLimit: r.mode === "tdm" ? 30 : 15,
-    timeLimit: 600,
+    scoreLimit: 0,
+    timeLimit: RAID.duration,
   };
 }

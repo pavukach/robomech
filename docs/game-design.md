@@ -11,6 +11,7 @@ Third-person 3D mech arena shooter. Browser-only, peer-to-peer: one player's cli
 | Damage, aiming, match flow | [combat.md](combat.md) | `src/sim/`, `src/scenes/GameScene.ts` |
 | Mech and weapon models | [models.md](models.md) | `src/models/`, `src/render/MechModel.ts` |
 | Destruction, terrain, the bake | [destruction.md](destruction.md) | `scripts/bake/`, `src/sim/`, `src/render/` |
+| Raid mode, NPCs, redeploying | [raid.md](raid.md) | `src/sim/Raid.ts`, `src/render/Npcs.ts` |
 | Netcode, rooms | [netcode.md](netcode.md) | `src/net/` |
 | Interface and copy | [ui-design.md](ui-design.md) | `src/game/Hud.ts`, `src/style.css`, `src/ui/` |
 
@@ -25,12 +26,12 @@ Mechs are giants: **10–20 m tall** (Wisp about 12, Bastion 15, Goliath 18). Ev
 
 ## Pillars
 
-- Three chassis (light **Wisp**, medium **Bastion**, heavy **Goliath**), each with several hardpoints. A weapon only fits a hardpoint of its own class.
-- **Loadouts:** five slots, edited in the Hangar. Mechs and weapons are picked in a full-screen carousel with stats and a damage-over-distance chart.
+- Seven chassis (light **Wisp**, **Ferret**; medium **Bastion**, **Ibex**, **Bee-K**, **Janus**; heavy **Goliath**), each with several hardpoints. A weapon only fits a hardpoint of its own class.
+- **Loadouts:** five presets, edited in the Hangar. Presets, mechs and weapons are all picked in a full-screen carousel with the model on show and stats (only the stats an item has). You can swap preset when you redeploy.
 - **Torso and legs** turn separately: legs toward the movement, torso toward the camera at a limited rate.
-- Only the Wisp has an ability (Jump, on a cooldown).
+- Some chassis have an active ability on Space (Jump, Dash, Roll, Swap) with a cooldown; see [mechs.md](mechs.md#abilities).
 - **Destruction:** everything but the arena walls breaks, hills and trees included. Structures collapse when they lose support. The host decides what breaks; each client shatters it into its own cosmetic debris. See [destruction.md](destruction.md).
-- **Modes:** free-for-all and team deathmatch with score and time limits. **Practice** is an offline match against simple bots.
+- **Mode:** **Raid**, for now the only one: every pilot for themselves, NPC tanks drop from the sky, score for NPCs, pilots and scrap, five minutes ([raid.md](raid.md)). **Practice** is an offline raid with AI pilots.
 
 ## Controls
 

@@ -12,6 +12,23 @@ A weapon only fits a hardpoint of its own class (light / medium / heavy). Chassi
 | Medium | **Vulkan-L** machine gun, big clip · **Laser-MX** · **Salvo** close missile volley · **Seer-M** like Seer-S, weak up close · **Cooker** plasma, shallow falloff · **Pnch** single-shot cannon |
 | Heavy | **Vulkan-H** heavy machine gun, single shots with a very short reload · **Laser-HX** hardest hitscan · **Burst** clip-fed rocket launcher, gradual falloff · **Pnch-S** two-barrel Pnch · **Pnch-R** long-range flat shell |
 
+### Support weapons
+
+Not everything on a hardpoint shoots. These are meant as **additions**: a good loadout takes one or two, none is worth carrying alone. Stats that a weapon doesn't have aren't shown in the hangar.
+
+| Class | Weapon | What it does |
+|---|---|---|
+| Light | **IC-S Mk. IV** | Low-damage spray; each hit **slows** the target for a moment (refreshed by every hit). |
+| Light | **PLT-L** | Passive: takes a share off all damage you receive. |
+| Light | **SRV-L** | Passive: faster movement and turning. |
+| Medium | **LKR II** | Designator: hits **mark** the target, and your damage to it is multiplied for a few seconds. |
+| Medium | **SH-LD** | **Shield**: no fire. A plate beside the arm with very high durability that covers that side. Only fits arms with the `shield` feature. |
+| Medium | **FCS-M** | Passive: more damage dealt. |
+| Medium | **LDR-M** | Passive: faster reloads and recharges. |
+| Heavy | **SH-HD** | **Barrier**: no fire. A bubble round the mech; incoming damage drains its ammo first, which is its hit points. It recharges after a pause without hits, and running dry overheats it for a long reload. |
+
+Passives work while the weapon is online (durability above zero) and out (not stowed or retracted); several of the same stack, and armour is capped. Support weapons never take part in fire groups. Slow and mark are applied by the host; the slow is part of the movement state so prediction stays exact. Support weapons are exempt from the DPS balance rules below: they trade damage for an effect.
+
 Bigger class means more damage, more durability and a bigger model.
 
 ## Rules
@@ -58,6 +75,7 @@ Knobs: weapon damage in `data/weapons.json`, mech HP in `data/mechs.json`.
 
 ## Decisions
 
+- **Long reloads for clip weapons.** Weapons that empty a clip and reload (Needler, Sling, Vulkan-L, Burst; the Seers' overheat) now reload for about 6–7 s, in line with the cannons. Each got a bigger clip and more damage per shot so sustained DPS is unchanged (within about 2 %); what changed is the rhythm: a longer burst, then a long window to punish. Vulkan-H, the lasers and the single-shot cannons were left alone, and Salvo and Cooker already recharge slowly.
 - Close-range weapons keep full damage through the start of typical engagements. Needler outranges Sling both before falloff and at maximum reach. Pnch-R sets the sniper limit.
 
 - **Alpha and dps weapons play differently:** the cannons (Pnch, Pnch-R) reload for 6–9 s and Pnch-S, Salvo and Cooker recharge slowly, with damage raised to keep their sustained damage about where it was. The idea is hit and run, or twisting the torso away while they come back, against dps weapons (Needler, Vulkans, Seers, Sling) that never stop. Salvo has no overheat or recharge delay, so holding fire after the initial volley uses each rocket as it refills.

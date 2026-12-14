@@ -3,7 +3,7 @@
  * code in src/models/ (spec: docs/models.md); geometry is built once per chassis / weapon and shared.
  */
 import * as THREE from "three";
-import { BARREL, designChassis, MECH_SCALE, type ChassisDef, type MountDef } from "../content/mechs";
+import { BARREL, designChassis, mountActive, MECH_SCALE, type ChassisDef, type MountDef } from "../content/mechs";
 import { weaponOrNull, type WeaponDef } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
 import type { Pose } from "../sim/kinematics";
@@ -11,7 +11,7 @@ import { Parts, type Mat } from "../models/kit";
 import { legLengths, MECH_MODELS, type MechSpec } from "../models/mechs";
 import { CLASS_SCALE, WEAPON_MODELS } from "../models/weapons";
 
-type Built = [Mat, THREE.BufferGeometry][];
+export type Built = [Mat, THREE.BufferGeometry][];
 
 // ---------------------------------------------------------------------------
 // Geometry (cached, never disposed: a small fixed set)
@@ -80,7 +80,7 @@ function weaponGeo(def: WeaponDef): Built {
 // Materials
 // ---------------------------------------------------------------------------
 
-class Palette {
+export class Palette {
   body: THREE.MeshStandardMaterial;
   dark = new THREE.MeshStandardMaterial({ color: 0x2b2e34, metalness: 0.4, roughness: 0.7, flatShading: true });
   metal = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.5, roughness: 0.45, flatShading: true });
@@ -125,7 +125,7 @@ class Palette {
   }
 }
 
-function meshes(into: THREE.Object3D, built: Built, pal: Palette, glow = 0xffffff) {
+export function meshes(into: THREE.Object3D, built: Built, pal: Palette, glow = 0xffffff) {
   for (const [mat, geo] of built) {
     const m = new THREE.Mesh(geo, pal.get(mat, glow));
     m.castShadow = true;
@@ -157,6 +157,13 @@ export class MechModel {
   private deadT = 0;
   private airT = 0;
   private dead = false;
+  /** barrier bubble (SH-HD), shown while it is up */
+  private bubble: THREE.Mesh;
+  /** bitmask of destroyed weapons (bit = mount index) */
+  private offline = 0;
+  /** roll chassis: 0 = standing, 1 = balled up, eased */
+  private rollT = 0;
+  private rollAngle = 0;
   /** real chassis (speed, stride) and its design-space twin (everything drawn) */
   private c: ChassisDef;
   private dc: ChassisDef;
@@ -211,11 +218,22 @@ export class MechModel {
       this.arms.push(arm);
     });
 
+    // ---- barrier bubble: a faceted sphere around the whole mech
+    this.bubble = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(d.height * 0.62, 1),
+      new THREE.MeshBasicMaterial({ color: 0x7fb4d8, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    this.bubble.position.y = d.height * 0.48;
+    this.bubble.visible = false;
+    this.root.add(this.bubble);
+
     // ---- weapons
     c.mounts.forEach((mount, i) => {
       const node = new THREE.Group();
       const def = weaponOrNull(loadout.weapons[i]);
       if (def) meshes(node, weaponGeo(def), pal, def.color);
+      // shields are modelled for the left arm; the right arm gets the mirror image
+      if (def?.model === "shield" && mount.offset[0] < 0) node.scale.x = -1;
       if (mount.comp === "torso") {
         node.position.set(...mount.offset);
         this.torso.add(node);
@@ -228,6 +246,10 @@ export class MechModel {
     });
   }
 
+  setShield(on: boolean) {
+    this.bubble.visible = on;
+  }
+
   /**
    * `ground`: ground height under a point (world; `y` is the mech's own height, where to look from), for procedural foot placement. Without it the legs just
    * walk on a level floor (menus, the hangar).
@@ -238,8 +260,21 @@ export class MechModel {
     this.torso.rotation.y = pose.torsoYaw - pose.legYaw;
     const pitch = Math.max(-0.6, Math.min(0.8, pose.pitch));
     for (const a of this.arms) a.rotation.x = -pitch;
+    const mode = pose.mode ?? 0;
+    const rolls = this.c.ability?.id === "roll";
+    this.rollT += ((rolls && mode === 1 && !this.dead ? 1 : 0) - this.rollT) * Math.min(1, dt * 8);
+    const rt = this.rollT > 0.01 ? this.rollT : 0;
     this.c.mounts.forEach((mount, i) => {
-      if (mount.comp === "torso") this.mountNodes[i].rotation.x = -pitch;
+      const node = this.mountNodes[i];
+      if (mount.comp === "torso") node.rotation.x = -pitch;
+      // roll pulls the weapons into the body; swap stows the inactive set; destroyed ones disappear
+      const shrink = rolls ? 1 - rt : 1;
+      node.scale.set(Math.sign(node.scale.x || 1) * Math.max(0.001, shrink), Math.max(0.001, shrink), Math.max(0.001, shrink));
+      if (mount.comp === "torso") {
+        const o = this.dc.mounts[i].offset; // design space, like the node
+        node.position.set(o[0] * shrink, o[1] * shrink, o[2] * shrink);
+      }
+      node.visible = this.dead || (!((this.offline >> i) & 1) && mountActive(this.c, i, mode) && shrink > 0.05);
     });
 
     const rig = this.spec.leg;
@@ -263,7 +298,7 @@ export class MechModel {
       sh += (rig.shin + k * 0.9 - sh) * air;
       // procedural foot placement: wherever the animated foot would land, reach the real ground there
       // (two-bone IK in the leg's plane; with a level floor it gives back exactly the animated pose)
-      if (ground && !air && !dead) {
+      if (ground && !air && !dead && !rt) {
         const L1 = this.thighLen;
         const L2 = this.shinLen;
         const fz = -(L1 * Math.sin(th) + L2 * Math.sin(th + sh));
@@ -291,6 +326,7 @@ export class MechModel {
       // kneel when dead
       th += (-k * 1.1 - th) * dead;
       sh += (k * 1.9 - sh) * dead;
+      l.thigh.scale.setScalar(1 - 0.9 * rt);
       l.thigh.rotation.x = th;
       l.thigh.rotation.z = (i ? 1 : -1) * dead * 0.5;
       l.shin.rotation.x = sh;
@@ -299,15 +335,22 @@ export class MechModel {
 
     const bob = Math.abs(Math.sin(this.phase)) * 0.18 * amp * (1 - air);
     const slump = dead * this.dc.dims.legH * 0.55;
-    this.hips.position.y = this.dc.dims.legH - bob - slump;
-    this.torso.position.y = this.dc.dims.torsoY - bob - slump;
-    this.torso.rotation.x = dead * 0.5;
+    // rolled up: the ball sits on the ground (its radius is the torso's half height) and the legs are tucked inside
+    const ball = this.dc.dims.torso[1];
+    this.hips.position.y = (this.dc.dims.legH - bob - slump) * (1 - rt) + ball * rt;
+    this.torso.position.y = (this.dc.dims.torsoY - bob - slump) * (1 - rt) + ball * rt;
+    if (rt) this.torso.rotation.y *= 1 - rt;
+    if (rolls) {
+      if (rt) this.rollAngle += (speed * dt) / this.c.dims.torso[1];
+      else this.rollAngle = Math.atan2(Math.sin(this.rollAngle), Math.cos(this.rollAngle)) * (1 - Math.min(1, dt * 6));
+    }
+    this.torso.rotation.x = dead * 0.5 + this.rollAngle;
   }
 
-  /** `offline`: bitmask of destroyed weapons (bit = mount index); their models disappear */
+  /** `offline`: bitmask of destroyed weapons (bit = mount index); their models disappear (applied in `update`) */
   setState(alive: boolean, offline = 0) {
     this.dead = !alive;
-    this.mountNodes.forEach((n, i) => (n.visible = !alive || !((offline >> i) & 1)));
+    this.offline = offline;
     this.pal.body.color.setHex(this.c.color).multiplyScalar(alive ? 1 : 0.25);
     this.pal.accent.emissiveIntensity = alive ? 0.08 : 0;
     this.pal.glass.emissiveIntensity = alive ? 0.25 : 0;
@@ -320,6 +363,8 @@ export class MechModel {
   dispose() {
     this.root.removeFromParent();
     this.pal.dispose();
+    this.bubble.geometry.dispose();
+    (this.bubble.material as THREE.Material).dispose();
   }
 }
 

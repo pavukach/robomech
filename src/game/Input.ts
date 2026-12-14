@@ -1,4 +1,8 @@
 import { settings } from "../core/settings";
+import { isTouch } from "../core/touch";
+
+/** finger drags cover less distance than a mouse */
+const TOUCH_LOOK = 1.6;
 
 export class Input {
   keys = new Set<string>();
@@ -33,6 +37,7 @@ export class Input {
     });
     this.on(canvas, "mousedown", (e) => {
       const m = e as MouseEvent;
+      if (isTouch) return; // touch resumes through the menu button
       if (!this.locked) {
         this.lock();
         return;
@@ -63,12 +68,51 @@ export class Input {
   }
 
   lock() {
+    if (isTouch) return this.setLocked(true); // no pointer lock on touch: "locked" just means playing
     const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
     p?.catch?.(() => {});
   }
 
   unlock() {
+    if (isTouch) return this.setLocked(false);
     if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  private setLocked(v: boolean) {
+    if (this.locked === v) return;
+    this.locked = v;
+    if (!v) this.releaseTouch();
+    this.onLockChange?.(v);
+  }
+
+  // ---- touch (driven by TouchControls)
+
+  /** virtual stick, -1..1 */
+  touchMove = { mx: 0, mz: 0 };
+  private jumpHeld = false;
+
+  touchLook(dx: number, dy: number) {
+    this.dx += dx * TOUCH_LOOK;
+    this.dy += dy * TOUCH_LOOK;
+  }
+  touchButton(bit: number, down: boolean) {
+    this.buttons = down ? this.buttons | bit : this.buttons & ~bit;
+  }
+  touchJump(down: boolean) {
+    this.jumpHeld = down;
+    if (down) this.jumpLatch = true;
+  }
+  touchReload() {
+    this.reload = true;
+  }
+  /** feed a key through the same path as the keyboard (Tab = scores, DigitN = fire group) */
+  touchKey(code: string, down: boolean) {
+    this.onKey?.(code, down);
+  }
+  private releaseTouch() {
+    this.touchMove.mx = this.touchMove.mz = 0;
+    this.jumpHeld = false;
+    this.buttons = 0;
   }
 
   private on(t: EventTarget, ev: string, fn: EventListener) {
@@ -79,9 +123,10 @@ export class Input {
   axis(): { mx: number; mz: number } {
     if (!this.locked) return { mx: 0, mz: 0 };
     const k = this.keys;
+    const t = this.touchMove;
     return {
-      mx: (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0),
-      mz: (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0),
+      mx: Math.max(-1, Math.min(1, (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0) + t.mx)),
+      mz: Math.max(-1, Math.min(1, (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0) + t.mz)),
     };
   }
 
@@ -96,7 +141,7 @@ export class Input {
 
   /** true while Space is held, or once after a tap shorter than a tick */
   consumeJump(): boolean {
-    const r = this.jumpLatch || this.keys.has("Space");
+    const r = this.jumpLatch || this.jumpHeld || this.keys.has("Space");
     this.jumpLatch = false;
     return this.locked && r;
   }

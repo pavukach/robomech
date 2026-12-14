@@ -18,14 +18,17 @@ export function initPhysics(): Promise<void> {
 export const G_STATIC = 0x1;
 export const G_DEBRIS = 0x2;
 export const G_MECH = 0x4;
+/** client-side NPC proxies: hit by aim rays, never block movement */
+export const G_NPC = 0x8;
 const groups = (member: number, filter: number) => ((member << 16) | filter) >>> 0;
 export const GROUPS_STATIC = groups(G_STATIC, 0xffff);
 /** client-only fragments: rest on the world, get pushed by mechs, never block them or shots */
 export const GROUPS_DEBRIS = groups(G_DEBRIS, G_STATIC | G_DEBRIS | G_MECH);
 export const GROUPS_MECH = groups(G_MECH, G_STATIC | G_MECH | G_DEBRIS);
+export const GROUPS_NPC = groups(G_NPC, G_STATIC);
 /** query filters */
 export const Q_STATIC = groups(0xffff, G_STATIC);
-export const Q_STATIC_MECH = groups(0xffff, G_STATIC | G_MECH);
+export const Q_STATIC_MECH = groups(0xffff, G_STATIC | G_MECH | G_NPC);
 /** character controller movement: mechs and the world, never debris */
 export const Q_MOVE = groups(G_MECH, G_STATIC | G_MECH);
 

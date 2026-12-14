@@ -2,6 +2,7 @@
   "fireGroups": 5,
   "respawnTime": 5,
   "minFalloff": 0.2,
+  "slowMul": 0.5,
   "mechScale": 2.5,
   "gravity": 75,
   "barrel": { "light": 3, "medium": 4, "heavy": 5.75 },
