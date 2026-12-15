@@ -54,10 +54,10 @@ function clip(cell: Face[], n: V, d: number, label: number): Face[] {
 }
 
 /**
- * Cells of `sites` (a jittered grid: `sn` × `sn` columns, `layers` deep, index = (gz * sn + gx) * layers + gy)
- * inside the box [-half, half]² × [-shell, 0].
+ * Cells of `sites` (a jittered grid of `sn` × `sn` columns; column c holds sites colStart[c] .. colStart[c + 1] - 1,
+ * columns may hold different numbers of layers) inside the box [-half, half]² × [-shell, 0].
  */
-export function shellCells(sites: V[], sn: number, layers: number, half: number, shell: number): Face[][] {
+export function shellCells(sites: V[], sn: number, colStart: number[], half: number, shell: number): Face[][] {
   const box = (): Face[] => {
     const p = (x: number, y: number, z: number): V => [x * half, y === 1 ? 0 : -shell, z * half];
     return [
@@ -69,9 +69,10 @@ export function shellCells(sites: V[], sn: number, layers: number, half: number,
       { l: EDGE, v: [p(-1, -1, -1), p(-1, 1, -1), p(1, 1, -1), p(1, -1, -1)] },
     ];
   };
+  const colOf: number[] = [];
+  for (let c = 0; c + 1 < colStart.length; c++) for (let i = colStart[c]; i < colStart[c + 1]; i++) colOf[i] = c;
   return sites.map((a, i) => {
-    const gy = i % layers;
-    const col = Math.floor(i / layers);
+    const col = colOf[i];
     const gx = col % sn;
     const gz = Math.floor(col / sn);
     const near: number[] = [];
@@ -79,7 +80,8 @@ export function shellCells(sites: V[], sn: number, layers: number, half: number,
       for (let dx = -2; dx <= 2; dx++) {
         const x = gx + dx, z = gz + dz;
         if (x < 0 || z < 0 || x >= sn || z >= sn) continue;
-        for (let y = 0; y < layers; y++) if (dx || dz || y !== gy) near.push((z * sn + x) * layers + y);
+        const c = z * sn + x;
+        for (let j = colStart[c]; j < colStart[c + 1]; j++) if (j !== i) near.push(j);
       }
     const d2 = (j: number) => dot(sub(sites[j], a), sub(sites[j], a));
     near.sort((p, q) => d2(p) - d2(q));

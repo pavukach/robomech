@@ -4,7 +4,7 @@
  * Rules: docs/destruction.md.
  */
 import type { BoxDef, SpawnDef } from "./maps";
-import { heightAt } from "../sim/ground";
+import { cellY } from "../sim/ground";
 import type { FileMap } from "./mapfile";
 
 /** one breakable piece: the unit the gameplay knows (collider, HP, intact or destroyed) */
@@ -29,8 +29,10 @@ export interface GroundDef {
   n: number;
   x0: number;
   z0: number;
-  /** depth (m) of the shell; bedrock follows the surface this far down */
+  /** cell depth scale: a vertex's depth `d` runs from 0 at the surface to -shell at the floor (see `cellY`) */
   shell: number;
+  /** height of the flat bedrock floor */
+  floor: number;
   /** surface height at cell corners, (n + 1)² row-major (z rows) */
   h: Float32Array;
   /** cell vertices in terrain-following space: x, z, depth below the surface (<= 0) */
@@ -176,7 +178,7 @@ function groundPieces(g: GroundDef, pieces: PieceDef[]) {
       if (l >= 0 && g.ids[l] >= 0 && !nb.includes(g.ids[l])) nb.push(g.ids[l]);
       for (let j = k + 2; j < k + 2 + cell[k + 1]; j++) {
         const x = g.v[cell[j] * 3], z = g.v[cell[j] * 3 + 1];
-        const y = heightAt(g, x, z) + g.v[cell[j] * 3 + 2];
+        const y = cellY(g, x, z, g.v[cell[j] * 3 + 2]);
         x0 = Math.min(x0, x);
         x1 = Math.max(x1, x);
         y0 = Math.min(y0, y);

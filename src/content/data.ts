@@ -55,10 +55,12 @@ export interface DestructionData {
     tile: number;
     /** raster cell (m) the ground surface is sampled on */
     cell: number;
-    /** depth (m) of the breakable ground shell over the bedrock */
+    /** the bedrock floor is flat, this deep (m) below the base level y = 0 (lower if a ravine needs it, see minShell) */
     shell: number;
-    /** cells stacked through the shell */
+    /** cells stacked through `shell` metres of ground: sets the cell height, so deeper ground (under hills) gets more layers */
     layers: number;
+    /** ground (m) always left over the floor, under the lowest point of the map */
+    minShell: number;
     /** decorative ground extends this far (m) past the arena walls, out to the fog line */
     margin: number;
     /** raster cell (m) of that far ground */

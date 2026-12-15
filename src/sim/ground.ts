@@ -17,6 +17,15 @@ export interface GroundGeo extends PieceGeo {
   slope: Float32Array;
 }
 
+/**
+ * World height of a cell vertex at depth `d` (0 at the surface, -shell at the bottom of the shell's own space): the
+ * depth is stretched to reach the flat bedrock floor, so the ground is thicker under hills and thinner in ravines.
+ */
+export function cellY(g: Pick<GroundDef, "cell" | "n" | "x0" | "z0" | "h" | "shell" | "floor">, x: number, z: number, d: number): number {
+  const s = heightAt(g as GroundDef, x, z);
+  return s + (d / g.shell) * (s - g.floor);
+}
+
 /** smooth surface height at any point (bilinear on the raster) */
 export function heightAt(g: GroundDef, x: number, z: number): number {
   const fx = Math.min(g.n - 1e-6, Math.max(0, (x - g.x0) / g.cell));
@@ -127,7 +136,7 @@ export class Terrain {
 
   private point(v: number) {
     const x = this.g.v[v * 3], z = this.g.v[v * 3 + 1];
-    return [x, heightAt(this.g, x, z) + this.g.v[v * 3 + 2], z];
+    return [x, cellY(this.g, x, z, this.g.v[v * 3 + 2]), z];
   }
 
   /** faces of cell `c`, fanned around their centre (which follows the relief), wound to face along `out` */
@@ -157,7 +166,7 @@ export class Terrain {
       cx /= f.v.length;
       cz /= f.v.length;
       cd /= f.v.length;
-      const centre = [cx, heightAt(this.g, cx, cz) + cd, cz];
+      const centre = [cx, cellY(this.g, cx, cz, cd), cz];
       const kind = f.l === TOP ? 0 : floor ? 2 : 1;
       const want: [number, number, number] = f.l === TOP || floor ? [0, 1, 0] : f.l === BOTTOM ? [0, -1, 0] : [centre[0] - mx, centre[1] - my, centre[2] - mz];
       // fanned round the centre, which follows the relief: the face is bent over the hills, and this extra sample is

@@ -13,6 +13,7 @@
     "cell": 4,
     "shell": 27,
     "layers": 4,
+    "minShell": 6,
     "margin": 700,
     "outerCell": 24,
     "flatMargin": 10,

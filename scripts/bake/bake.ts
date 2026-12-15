@@ -11,7 +11,7 @@ import { layouts, type BoxDef, type MapLayout } from "../../src/content/maps";
 import { gzipSync } from "node:zlib";
 import type { BakedGround, BakedPiece, GroundDef } from "../../src/content/world";
 import { decodeMap, encodeMap, type BakedMap } from "../../src/content/mapfile";
-import { heightAt } from "../../src/sim/ground";
+import { cellY, heightAt } from "../../src/sim/ground";
 import { footprintDist, groundHeight, makeRelief, type FlattenCfg, type Footprint } from "../../src/content/relief";
 import { rng } from "../../src/core/rng";
 import D from "../../data/destruction.json";
@@ -165,16 +165,31 @@ function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number
   for (let iz = 0; iz <= n; iz++) for (let ix = 0; ix <= n; ix++) h.push(r3(ground(-half + ix * cs, -half + iz * cs)));
   const surface = (x: number, z: number) => heightAt({ cell: cs, n, x0: -half, z0: -half, h } as unknown as GroundDef, x, z);
 
-  // jittered sites: a column per ~tile-sized area, `layers` of them down through the shell
+  // the bedrock floor: flat, `shell` below the base level, lowered if the deepest ravine would leave less than `minShell`
+  let low = Infinity;
+  for (const y of h) low = Math.min(low, y);
+  const floor = r3(Math.min(-T.shell, low - T.minShell));
+  const depthY = (x: number, z: number, d: number) => cellY({ cell: cs, n, x0: -half, z0: -half, h, shell: T.shell, floor } as unknown as GroundDef, x, z, d);
+
+  // jittered sites: a column per ~tile-sized area, as many layers as its ground is deep (cells about `shell / layers`
+  // tall everywhere). Sites live in the shell's own space, depth 0..-shell, which the game stretches down to the floor.
   const sn = Math.max(1, Math.round((2 * half) / T.tile));
   const sp = (2 * half) / sn;
-  const ly = T.shell / T.layers;
+  const cellH = T.shell / T.layers;
   const sites: V[] = [];
+  const colStart: number[] = [];
   for (let gz = 0; gz < sn; gz++)
-    for (let gx = 0; gx < sn; gx++)
-      for (let gy = 0; gy < T.layers; gy++)
+    for (let gx = 0; gx < sn; gx++) {
+      colStart.push(sites.length);
+      const cx = -half + (gx + 0.5) * sp;
+      const cz = -half + (gz + 0.5) * sp;
+      const layers = Math.max(1, Math.round((surface(cx, cz) - floor) / cellH));
+      const ly = T.shell / layers;
+      for (let gy = 0; gy < layers; gy++)
         sites.push([-half + (gx + 0.5 + (r() - 0.5) * 0.8) * sp, -T.shell + (gy + 0.5 + (r() - 0.5) * 0.8) * ly, -half + (gz + 0.5 + (r() - 0.5) * 0.8) * sp]);
-  const cells = shellCells(sites, sn, T.layers, half, T.shell);
+    }
+  colStart.push(sites.length);
+  const cells = shellCells(sites, sn, colStart, half, T.shell);
 
   // shared vertices (rounded, so neighbouring cells agree), faces as [label, count, ...vertex]
   const verts: number[] = [];
@@ -205,7 +220,7 @@ function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity, rad = 0;
     for (const f of cell)
       for (const [x, d, z] of f.v) {
-        const y = surface(x, z) + d;
+        const y = depthY(x, z, d);
         x0 = Math.min(x0, x);
         x1 = Math.max(x1, x);
         z0 = Math.min(z0, z);
@@ -245,6 +260,7 @@ function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number
     x0: -half,
     z0: -half,
     shell: T.shell,
+    floor,
     h,
     v: verts,
     cells: packed,
