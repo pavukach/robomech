@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { bake } from "./bake";
 
@@ -10,16 +10,19 @@ export function runBake(root: string): { hash: string; changed: string[] } {
   const changed: string[] = [];
   for (const [rel, content] of Object.entries(files)) {
     const path = join(root, OUT_DIR, rel);
-    let old: string | null = null;
+    let old: Buffer | null = null;
     try {
-      old = readFileSync(path, "utf8");
+      old = readFileSync(path);
     } catch {
       /* new file */
     }
-    if (old === content) continue;
+    if (old?.equals(typeof content === "string" ? Buffer.from(content) : content)) continue;
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
     changed.push(rel);
   }
-  return { hash: (JSON.parse(files["bake.json"]) as { hash: string }).hash, changed };
+  // drop maps the bake no longer makes (a removed map, or the old .json format)
+  const maps = join(root, OUT_DIR, "maps");
+  for (const f of readdirSync(maps)) if (!(`maps/${f}` in files)) rmSync(join(maps, f));
+  return { hash: (JSON.parse(files["bake.json"] as string) as { hash: string }).hash, changed };
 }

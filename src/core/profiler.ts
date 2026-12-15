@@ -51,14 +51,19 @@ class Profiler {
     window.addEventListener("keydown", (e) => {
       if (e.code !== "F3") return;
       e.preventDefault();
-      this.on = !this.on;
-      this.stats.clear();
-      this.order = [];
-      this.stack.length = 0;
-      this.show();
+      this.toggle(!this.on);
     });
     queueMicrotask(() => this.show());
     (window as unknown as { prof: Profiler }).prof = this;
+  }
+
+  /** show or hide the overlay (F3, or the menu's PROFILER switch on touch devices that have no F3) */
+  toggle(on: boolean) {
+    this.on = on;
+    this.stats.clear();
+    this.order = [];
+    this.stack.length = 0;
+    this.show();
   }
 
   /** start a section; nested sections are named by their path ("frame/render") */

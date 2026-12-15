@@ -17,6 +17,8 @@ const netLamp = () => h("span", { class: `lamp ${netMode() === "netlib" ? "on" :
 const mapName = (id: string) => MAPS.find((m) => m.id === id)?.name ?? id;
 
 export class LobbyScene implements Scene {
+  /** a menu: 30 frames a second is plenty */
+  maxFps = 30;
   private room = new Showroom();
   private t = 0;
   private root = h("div", { class: "screen lobby" });
@@ -260,7 +262,7 @@ export class LobbyScene implements Scene {
       startBtn.style.display = client.isHost ? "" : "none";
       (startBtn as HTMLButtonElement).disabled = !allReady || room.phase !== "lobby";
       startBtn.textContent = allReady ? "Start match" : "Waiting";
-      startBtn.onclick = () => session.host?.startMatch();
+      startBtn.onclick = () => void session.host?.startMatch();
     };
 
     client.onRoom = render;

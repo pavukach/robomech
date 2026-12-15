@@ -90,20 +90,31 @@ There is no preset screen. The five presets are simply there, in the hangar, on 
 Code: `src/game/TouchControls.ts`, `src/core/touch.ts`, the `html[data-touch]` rules in `src/style.css`. Touch mode is on for a coarse primary pointer, or with `?touch` on desktop.
 
 - **Landscape only.** The first tap goes fullscreen and locks landscape where the browser allows it. Elsewhere (iOS) a `ROTATE DEVICE` cover hides the game in portrait.
-- **Controls** (same switch styling as the rest of the HUD, amber when held):
-  - Left side: a floating move stick, anchored where the thumb lands.
+- **Controls** (same switch styling as the rest of the HUD, amber when held). Buttons carry **icons, not words**; only the fire group buttons keep their digits.
+  - Left side: a **fixed** move stick. It never moves; a thumb anywhere on the left part steers it relative to its centre.
   - Right side: drag anywhere to look.
-  - Bottom right: `FIRE` (active group), `ALL` (every group), the ability, `R` reload. Swap fire in the menu swaps the labels.
-  - Left edge: fire group buttons `1`–`5`. Top left: `MENU` and `SCORES` (toggle).
+  - Bottom right: fire (active group, crosshair), all groups (crosshair in brackets), the ability (its own icon: jump, dash, roll, swap; recharging fills it from the bottom, amber while a toggle is on), reload. Swap fire in the menu swaps the icons.
+  - **Fire buttons also aim.** They stay held while the finger is down, wherever it slides. Sliding off the point where it landed turns the view: the direction of the offset is the turn direction, its length the turn speed (a small dead zone, full speed at the rim). A ring at the landing point and a dot show the offset. So one thumb fires and aims at once.
+  - Left edge: fire group buttons `1`–`5`. Top left: menu and scores (toggle).
+  - Nothing overlaps: groups above the stick, the console between the stick and the fire cluster. Long presses never open the context menu.
 - **No pointer lock.** "Playing" is a flag; the menu (Deploy / Resume) is the gesture that sets it. The menu hides the key list.
-- **Compact HUD:** the console is shrunk and centred between the controls; the top strip, feed and scoreboard are scaled down.
+- **Compact HUD:** the console is shrunk and centred between the controls, without the MFD headers (the ability is on its button) and without the state text (the bar colour already says reload / overheat, the dimmed row stowed / offline). The top strip, feed and scoreboard are scaled down.
+
+## Quality
+
+Code: `src/core/quality.ts`; numbers in `quality` in `data/game.json`.
+
+- Two tiers, **high** and **low**: pixel ratio cap, antialiasing, sun shadow map size and shadow box, debris cap. Settings → `QUALITY` picks `AUTO` / `LOW` / `HIGH`; `AUTO` is low on touch devices and on machines with 4 or fewer cores. A change reloads the page (antialiasing is fixed when the renderer is made).
+- **Menus** (title, lobby, hangar) are capped at 30 frames a second; the match runs at the display rate.
+- **Adaptive resolution** on every tier: while frames stay slow the render scale steps down, while they stay fast it steps back up, never above the tier's pixel ratio.
 
 ## Profiler
 
-A developer overlay, not part of the cockpit: `F3` toggles it, `?prof` in the URL starts with it on, `prof.report()` in the console prints the same numbers as a table.
+A developer overlay, not part of the cockpit: `F3` toggles it, so does the in-game menu's `PROFILER` switch (phones have no F3), `?prof` in the URL starts with it on, `prof.report()` in the console prints the same numbers as a table.
 
 - Top: FPS, frame time (average and worst), GPU time (where the browser has the WebGL timer query, else `n/a`), draw calls, triangles, live geometries, textures, shader programs, JS heap.
 - Below: every timed section as a tree (`FRAME` and its steps, `HOST` and its tick steps when this tab hosts), with ms per frame, the worst single call and calls per frame, over half-second windows.
+- **Benchmark** (in-game menu): the camera flies the same 30 s loop over the arena every run, the sun's shadow box following it, then a panel shows FPS, frame time (average, 95th percentile, worst), GPU time (with the profiler on), tier, render scale, draws and triangles. Compare tiers and devices on the same map.
 - New work worth watching gets a section: `prof.time("name", fn)` or `prof.begin("name")` … `prof.end()`. Sections nest by call order. Measuring stops when the overlay is off.
 
 ## Copy rules
@@ -126,4 +137,5 @@ A developer overlay, not part of the cockpit: `F3` toggles it, `?prof` in the UR
 - **Tags show one bar, torso HP**, not legs too: the torso is what kills, and a second bar would make the tag slower to read. Max is the chassis' torso HP; NPCs use their own HP. With maps growing, tags are drawn well beyond weapon range and shrink with distance instead of being cut off near it.
 
 - **Mobile:** touch controls use the same input path as the keyboard (movement axis, look delta, button bits, `Digit`/`Tab` keys), so the sim and wire format are untouched. Orientation is locked from JS where possible and otherwise covered by a rotate prompt, since iOS cannot lock it. Menus on short screens are only shrunk to fit, not redesigned.
+- **"Fire and aim at the same time … offset is turn speed":** the offset is measured from where the finger landed on the fire button, not the button's centre, so pressing fire off-centre never jerks the view. Turn speed grows with the square of the offset for fine aim near the middle. Dragging on the look area stays a direct drag.
 - **"Measure each in-game thing so we know what to optimise":** one profiler with named sections across the client frame, destruction and the host tick, instead of the browser's own profiler, so a session can be read live in game. Render is a single section on the CPU (three.js gives no split between the shadow and main pass) plus its GPU time.

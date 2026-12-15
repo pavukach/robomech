@@ -17,6 +17,8 @@ export class RoomClient {
   onChat: Listener<{ from: string; text: string }> | null = null;
   onStart: Listener<MatchInit> | null = null;
   onGame: ((msg: HostMsg, rel: boolean) => void) | null = null;
+  /** game messages that arrived after `start` but before a scene took them */
+  early: [HostMsg, boolean][] = [];
   private closeListeners: Listener<string>[] = [];
 
   constructor(
@@ -67,10 +69,13 @@ export class RoomClient {
         return;
       case "start":
         this.lastInit = msg.init;
+        this.early = [];
         this.onStart?.(msg.init);
         return;
       default:
-        this.onGame?.(msg, rel);
+        if (this.onGame) this.onGame(msg, rel);
+        // the game scene is still loading its map: keep what arrives meanwhile (piece breaks, kills) for it to replay
+        else if (this.lastInit && this.early.length < 4000) this.early.push([msg, rel]);
     }
   }
 

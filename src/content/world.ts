@@ -5,6 +5,7 @@
  */
 import type { BoxDef, SpawnDef } from "./maps";
 import { heightAt } from "../sim/ground";
+import type { FileMap } from "./mapfile";
 
 /** one breakable piece: the unit the gameplay knows (collider, HP, intact or destroyed) */
 export interface PieceDef extends BoxDef {
@@ -83,21 +84,39 @@ export interface BakedGround extends Omit<GroundDef, "h" | "v" | "cells" | "ids"
   outer: { cell: number; n: number; x0: number; h: number[] };
 }
 
-export interface BakedMap {
-  id: string;
-  name: string;
-  half: number;
-  walls: BoxDef[];
-  pieces: BakedPiece[];
-  ground: BakedGround;
-  spawns: SpawnDef[];
-  sky: number;
-  fog: number;
-}
-
 // ---------------------------------------------------------------- loading
 
-const mapFiles = import.meta.glob<BakedMap>("../generated/maps/*.json", { eager: true, import: "default" });
+/** baked map files by path: only their URLs are in the bundle; a match fetches the one it plays (they are megabytes each) */
+const mapFiles = import.meta.glob<string>("../generated/maps/*.rmap", { eager: true, query: "?url", import: "default" });
+const loaded = new Map<string, FileMap>();
+
+function mapKey(id: string): string {
+  const k = `../generated/maps/${id}.rmap`;
+  if (mapFiles[k]) return k;
+  const first = Object.keys(mapFiles)[0];
+  if (!first) throw new Error("No baked maps: run `npm run bake` (or `npm run dev`)");
+  return first;
+}
+
+/** fetch and unpack a baked map (gzipped, see mapfile.ts) in a worker; must finish before `getMap(id)` */
+export async function loadMap(id: string): Promise<void> {
+  const k = mapKey(id);
+  if (loaded.has(k)) return;
+  const url = new URL(mapFiles[k], location.href).href;
+  const worker = new Worker(new URL("./mapWorker.ts", import.meta.url), { type: "module" });
+  try {
+    const out = await new Promise<{ map?: FileMap; error?: string }>((resolve, reject) => {
+      worker.onmessage = (e) => resolve(e.data);
+      worker.onerror = (e) => reject(new Error(e.message || "map worker failed"));
+      worker.postMessage(url);
+    });
+    if (!out.map) throw new Error(`map ${id}: ${out.error}`);
+    loaded.set(k, out.map);
+  } finally {
+    worker.terminate();
+  }
+}
+
 const bakeFiles = import.meta.glob<{ hash: string }>("../generated/bake.json", { eager: true, import: "default" });
 
 /** identifies the bake; peers with different bakes would disagree on piece ids */
@@ -108,8 +127,8 @@ const cache = new Map<string, MapDef>();
 export function getMap(id: string): MapDef {
   let m = cache.get(id);
   if (m) return m;
-  const raw = mapFiles[`../generated/maps/${id}.json`] ?? Object.values(mapFiles)[0];
-  if (!raw) throw new Error("No baked maps: run `npm run bake` (or `npm run dev`)");
+  const raw = loaded.get(mapKey(id));
+  if (!raw) throw new Error(`map ${id} not loaded: await loadMap first`);
   const pieces: PieceDef[] = raw.pieces.map((p, id) => ({
     id,
     x: p.x,
@@ -125,9 +144,9 @@ export function getMap(id: string): MapDef {
     s: p.s,
     footing: p.footing,
     nb: p.nb,
-    mesh: p.mesh && { pos: Float32Array.from(p.mesh.pos), idx: Uint32Array.from(p.mesh.idx) },
+    mesh: p.mesh,
   }));
-  const ground: GroundDef = { ...raw.ground, h: Float32Array.from(raw.ground.h), v: Float32Array.from(raw.ground.v), cells: raw.ground.cells.map((c) => Int32Array.from(c)), ids: Int32Array.from(raw.ground.ids), outer: { ...raw.ground.outer, h: Float32Array.from(raw.ground.outer.h) } };
+  const ground: GroundDef = raw.ground;
   groundPieces(ground, pieces);
   m = {
     id: raw.id,

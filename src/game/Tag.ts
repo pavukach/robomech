@@ -61,7 +61,7 @@ export class Tag {
       return;
     }
     const k = Math.max(MIN_SCALE, Math.min(1, 1 - ((dist - SHRINK_FROM) / (TAG_FAR - SHRINK_FROM)) * (1 - MIN_SCALE)));
-    this.el.style.display = "";
+    if (this.el.style.display) this.el.style.display = "";
     this.el.style.transform = `translate(${s[0].toFixed(1)}px,${s[1].toFixed(1)}px) translate(-50%,-100%) scale(${k.toFixed(3)})`;
   }
 

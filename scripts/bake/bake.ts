@@ -8,7 +8,9 @@
  */
 import { Box3, Euler, Quaternion, Vector3 } from "three";
 import { layouts, type BoxDef, type MapLayout } from "../../src/content/maps";
+import { gzipSync } from "node:zlib";
 import type { BakedGround, BakedPiece, GroundDef } from "../../src/content/world";
+import { decodeMap, encodeMap, type BakedMap } from "../../src/content/mapfile";
 import { heightAt } from "../../src/sim/ground";
 import { footprintDist, groundHeight, makeRelief, type FlattenCfg, type Footprint } from "../../src/content/relief";
 import { rng } from "../../src/core/rng";
@@ -264,32 +266,54 @@ function bakeMap(L: MapLayout): { pieces: BakedPiece[]; ground: BakedGround } {
 
 // ------------------------------------------------------------------ output
 
-function fnv(s: string): string {
+/** the file must read back to exactly what the game used to build from the numbers: same floats, same cells */
+function verify(m: BakedMap, bin: Uint8Array) {
+  const d = decodeMap(bin.slice().buffer);
+  const same = (what: string, a: ArrayLike<number>, b: ArrayLike<number>) => {
+    if (a.length !== b.length) throw new Error(`mapfile ${m.id}: ${what} length ${a.length} != ${b.length}`);
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) throw new Error(`mapfile ${m.id}: ${what}[${i}] ${a[i]} != ${b[i]}`);
+  };
+  const g = m.ground;
+  same("h", d.ground.h, Float32Array.from(g.h));
+  same("outer.h", d.ground.outer.h, Float32Array.from(g.outer.h));
+  same("v", d.ground.v, Float32Array.from(g.v));
+  same("ids", d.ground.ids, g.ids);
+  if (d.ground.cells.length !== g.cells.length) throw new Error(`mapfile ${m.id}: cell count`);
+  g.cells.forEach((c, i) => same(`cells[${i}]`, d.ground.cells[i], c));
+  m.pieces.forEach((p, i) => {
+    const q = d.pieces[i];
+    if (JSON.stringify({ ...p, mesh: undefined }) !== JSON.stringify({ ...q, mesh: undefined })) throw new Error(`mapfile ${m.id}: piece ${i}`);
+    if (p.mesh) {
+      same(`piece ${i} pos`, q.mesh!.pos, Float32Array.from(p.mesh.pos));
+      same(`piece ${i} idx`, q.mesh!.idx, p.mesh.idx);
+    }
+  });
+}
+
+/** FNV-1a over every file's name and bytes */
+function fnvBytes(files: (readonly [string, string | Uint8Array])[]): string {
   let h = 2166136261 >>> 0;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
+  const enc = new TextEncoder();
+  for (const [name, content] of files)
+    for (const bytes of [enc.encode(name + "\n"), typeof content === "string" ? enc.encode(content) : content])
+      for (let i = 0; i < bytes.length; i++) {
+        h ^= bytes[i];
+        h = Math.imul(h, 16777619);
+      }
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
 /** path (relative to src/generated) -> file content */
-export function bake(): Record<string, string> {
-  const files: Record<string, string> = {};
+export function bake(): Record<string, string | Uint8Array> {
+  const files: Record<string, string | Uint8Array> = {};
   for (const L of layouts()) {
     const { pieces, ground } = bakeMap(L);
-    files[`maps/${L.id}.json`] = JSON.stringify({
-      id: L.id,
-      name: L.name,
-      half: L.half,
-      walls: L.walls,
-      pieces,
-      ground,
-      spawns: L.spawns,
-      sky: L.sky,
-      fog: L.fog,
-    });
+    const map: BakedMap = { id: L.id, name: L.name, half: L.half, walls: L.walls, pieces, ground, spawns: L.spawns, sky: L.sky, fog: L.fog };
+    const bin = encodeMap(map);
+    verify(map, bin);
+    // gzip level and header are fixed (no file name, mtime 0), so the bytes stay deterministic
+    files[`maps/${L.id}.rmap`] = gzipSync(bin, { level: 9 });
   }
-  files["bake.json"] = JSON.stringify({ hash: fnv(Object.keys(files).sort().map((k) => k + files[k]).join("\n")) });
+  files["bake.json"] = JSON.stringify({ hash: fnvBytes(Object.keys(files).sort().map((k) => [k, files[k]] as const)) });
   return files;
 }

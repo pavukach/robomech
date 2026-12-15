@@ -23,7 +23,7 @@
 | `docs/raid.md` | `src/sim/Raid.ts`, `src/content/npcs.ts`, `src/render/Npcs.ts`, `src/models/npcs.ts`, `data/npcs.json`, `data/raid.json` |
 | `docs/models.md` | `src/models/*`, `src/render/MechModel.ts` |
 | `docs/combat.md` | `src/sim/HostSim.ts`, `src/sim/shots.ts` (`weaponAim`), `src/scenes/GameScene.ts` |
-| `docs/destruction.md` | `scripts/bake/*`, `src/content/maps.ts`, `src/content/relief.ts`, `src/content/world.ts`, `src/sim/physics.ts`, destruction in `src/sim/HostSim.ts`, `src/render/MapRender.ts`, `src/render/Debris.ts`, `data/destruction.json` |
+| `docs/destruction.md` | `scripts/bake/*`, `src/content/maps.ts`, `src/content/mapfile.ts`, `src/content/relief.ts`, `src/content/world.ts`, `src/sim/physics.ts`, destruction in `src/sim/HostSim.ts`, `src/render/MapRender.ts`, `src/render/Debris.ts`, `data/destruction.json` |
 | `docs/netcode.md` | `src/net/*`, `src/content/rooms.ts`, `src/core/session.ts`, lag compensation in `HostSim.ts` |
 | `docs/ui-design.md` | `src/game/Hud.ts`, `src/style.css`, `src/ui/*`, `src/core/profiler.ts` |
 

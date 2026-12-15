@@ -6,7 +6,7 @@ import { chassis, HP_PARTS, PITCH_MAX, PITCH_MIN, type ChassisDef, type Componen
 import { falloff, weaponOrNull, type WeaponDef } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
 import { F_JUMP, type Fx, type GameMode, type HitMark, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type SnapMech, type Snapshot } from "../net/protocol";
-import { createKCC, createMechCollider, createWorld, destroyPieces, hitPiece, Q_STATIC, RAPIER, type PhysWorld } from "./physics";
+import { createKCC, createMechCollider, createWorld, destroyPieces, hitPiece, Q_STATIC, RAPIER, stepWorld, type PhysWorld } from "./physics";
 import { stepMove, type MoveState, type Mover } from "./movement";
 import { DT, hitBoxes, lerpPose, normalize, pointBoxDist, rayBox, type Cover, type HitBox, type Pose } from "./kinematics";
 import { WeaponState, WState } from "./weaponState";
@@ -270,7 +270,7 @@ export class HostSim {
       }
     }
 
-    prof.time("physics", () => this.phys.world.step());
+    prof.time("physics", () => stepWorld(this.phys.world));
 
     for (const m of this.mechs.values()) {
       m.history.push({ tick: this.tick, pose: this.pose(m) });

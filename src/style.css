@@ -312,6 +312,23 @@ input[type="range"] {
   border-color: var(--cls-heavy);
 }
 
+/* map loading: one boxed readout over everything */
+.loading {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 50;
+  font-family: var(--font-mono);
+  font-size: 16px;
+  letter-spacing: 0.2em;
+  color: var(--amber);
+  background: var(--hull-1);
+  border: 1px solid var(--edge);
+  padding: 8px 18px;
+  pointer-events: none;
+}
+
 #toasts {
   position: fixed;
   top: 14px;
@@ -1583,6 +1600,12 @@ html[data-touch] #ui > .screen {
   }
 }
 
+/* layout: fire groups down the left edge, fixed stick bottom left, fire cluster bottom right, console between them */
+html[data-touch] {
+  --sl: max(10px, env(safe-area-inset-left));
+  --sr: max(10px, env(safe-area-inset-right));
+  --sb: max(8px, env(safe-area-inset-bottom));
+}
 .touch {
   position: absolute;
   inset: 0;
@@ -1596,17 +1619,32 @@ html[data-touch] #ui > .screen {
 }
 .touch .tc-btn {
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font: inherit;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
   color: var(--text);
   background: rgba(37, 41, 38, 0.82);
   border: 1px solid var(--edge-hi);
   border-radius: 2px;
   box-shadow: 0 2px 0 rgba(0, 0, 0, 0.5);
   padding: 0;
+  overflow: hidden;
+}
+.touch .tc-btn svg {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: square;
+  pointer-events: none;
 }
 .touch .tc-btn.on,
 .touch .tc-btn.lit {
@@ -1614,22 +1652,23 @@ html[data-touch] #ui > .screen {
   box-shadow: inset 0 -2px 0 var(--amber);
   transform: translateY(1px);
 }
+.touch .tc-btn.on svg,
+.touch .tc-btn.lit svg {
+  color: var(--amber);
+}
 .tc-stick {
   position: absolute;
-  left: max(90px, env(safe-area-inset-left));
-  bottom: 90px;
+  left: calc(var(--sl) + 66px);
+  bottom: calc(var(--sb) + 64px);
   width: 108px;
   height: 108px;
-  transform: translate(-50%, -50%);
-  top: auto;
+  transform: translate(-50%, 50%);
   border: 1px solid var(--edge-hi);
   background: rgba(18, 20, 18, 0.35);
   pointer-events: none;
   opacity: 0.55;
 }
 .tc-stick.on {
-  top: 0;
-  bottom: auto;
   opacity: 1;
 }
 .tc-stick i {
@@ -1642,36 +1681,53 @@ html[data-touch] #ui > .screen {
   background: var(--hull-3);
   border: 1px solid var(--amber);
 }
+/* where a fire finger landed, and how far it has slid (= turn speed) */
+.tc-aim {
+  position: absolute;
+  width: 140px;
+  height: 140px;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--edge-hi);
+  pointer-events: none;
+}
+.tc-aim i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  background: var(--amber);
+}
 .tc-top {
   position: absolute;
   top: 8px;
-  left: max(8px, env(safe-area-inset-left));
+  left: var(--sl);
   display: flex;
   gap: 4px;
 }
-.tc-top .tc-btn {
-  height: 30px;
-  padding: 0 10px;
+.tc-small {
+  width: 40px;
+  height: 34px;
 }
 .tc-groups {
   position: absolute;
-  top: 46px;
-  left: max(8px, env(safe-area-inset-left));
+  top: 48px;
+  left: var(--sl);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 .tc-grp {
-  width: 32px;
+  width: 40px;
   height: 30px;
-  font-family: var(--font-mono);
 }
 .tc-right {
   position: absolute;
-  right: max(14px, env(safe-area-inset-right));
-  bottom: 14px;
-  width: 190px;
-  height: 170px;
+  right: var(--sr);
+  bottom: var(--sb);
+  width: 166px;
+  height: 144px;
 }
 .tc-right .tc-btn {
   position: absolute;
@@ -1679,49 +1735,106 @@ html[data-touch] #ui > .screen {
 .tc-fire {
   right: 0;
   bottom: 0;
-  width: 96px;
-  height: 96px;
-  font-size: 15px;
+  width: 92px;
+  height: 92px;
   border-left: 4px solid var(--amber);
 }
+.touch .tc-fire svg {
+  width: 38px;
+  height: 38px;
+}
 .tc-fire2 {
-  right: 104px;
+  right: 100px;
   bottom: 0;
-  width: 70px;
-  height: 70px;
+  width: 66px;
+  height: 66px;
   border-left: 4px solid var(--red);
 }
+.touch .tc-fire2 svg {
+  width: 30px;
+  height: 30px;
+}
 .tc-jump {
-  right: 104px;
-  bottom: 80px;
-  width: 70px;
-  height: 46px;
+  right: 100px;
+  bottom: 74px;
+  width: 66px;
+  height: 44px;
   border-left: 4px solid var(--green);
+}
+/* ability cooldown: the part still recharging, filled from the bottom */
+.tc-jump .cd {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0;
+  background: var(--yellow);
+  opacity: 0.3;
 }
 .tc-reload {
   right: 0;
-  bottom: 106px;
-  width: 46px;
-  height: 46px;
-  font-family: var(--font-mono);
+  bottom: 100px;
+  width: 44px;
+  height: 44px;
+}
+.touch .hidden {
+  display: none;
 }
 
-/* compact HUD */
+/* short screens: tighter fire groups so they clear the stick */
+@media (max-height: 380px) {
+  .tc-groups {
+    top: 46px;
+    gap: 3px;
+  }
+  .tc-grp {
+    height: 26px;
+  }
+}
+
+/* compact HUD: the console fits between the stick and the fire cluster, without the headers or state text
+   (the bar colour already says reloading / overheated, the dimmed row says stowed / offline) */
 html[data-touch] .console {
-  left: 50%;
-  right: auto;
-  bottom: 4px;
-  transform: translateX(-50%);
-  zoom: 0.55;
+  left: calc(var(--sl) + 132px);
+  right: calc(var(--sr) + 172px);
+  bottom: var(--sb);
+  justify-content: center;
+  gap: 6px;
+}
+html[data-touch] .console .mfd {
+  zoom: 0.6;
+  padding: 6px;
+}
+@media (min-width: 820px) {
+  html[data-touch] .console .mfd {
+    zoom: 0.7;
+  }
+}
+html[data-touch] .mfd-head,
+html[data-touch] .wrow .state {
+  display: none;
+}
+html[data-touch] .legs {
+  width: 64px;
+  height: 64px;
+}
+html[data-touch] .mfd.wide {
+  width: 270px;
+}
+html[data-touch] .wrow {
+  grid-template-columns: 62px 1fr 8px 30px 48px;
+}
+html[data-touch] .hud-fx {
+  bottom: calc(var(--sb) + 100px);
 }
 html[data-touch] .hud-top {
-  zoom: 0.75;
+  zoom: 0.7;
   top: 6px;
 }
 html[data-touch] .hud-feed {
-  zoom: 0.8;
+  zoom: 0.75;
   top: 6px;
-  right: max(8px, env(safe-area-inset-right));
+  right: var(--sr);
 }
 html[data-touch] .hud-board {
   zoom: 0.7;

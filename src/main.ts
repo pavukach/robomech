@@ -6,9 +6,14 @@ import { TitleScene } from "./scenes/TitleScene";
 
 async function main() {
   initTouch();
-  await initPhysics();
+  void initPhysics(); // fetched in the background: the title screen does not wait for it
   const app = new App(document.getElementById("gl") as HTMLCanvasElement, document.getElementById("ui")!);
   await app.go(new TitleScene(app));
+}
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  const base = import.meta.env.BASE_URL;
+  navigator.serviceWorker.register(`${base}sw.js`, { scope: base }).catch((e) => console.warn("service worker", e));
 }
 
 main().catch((e) => {

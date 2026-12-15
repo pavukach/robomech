@@ -1,17 +1,17 @@
 import * as THREE from "three";
 import { prof } from "../core/profiler";
 import type { App, Scene } from "../core/app";
-import { h, toast } from "../core/dom";
+import { h, showLoading, toast } from "../core/dom";
 import { session } from "../core/session";
 import { saveSettings, settings } from "../core/settings";
 import { GAME } from "../content/data";
-import { getMap, type MapDef } from "../content/world";
+import { getMap, loadMap, type MapDef } from "../content/world";
 import { chassis, MECH_SCALE, PITCH_MAX, PITCH_MIN, type ChassisDef, type HpPart, type V3 } from "../content/mechs";
 import { falloff, WEAPONS, weaponOrNull } from "../content/weapons";
 import { F_GROUPS, F_JUMP, F_RELOAD, groupBit, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type Snapshot } from "../net/protocol";
 import type { RoomClient } from "../net/RoomClient";
 import { quantizeCmd } from "../net/codec";
-import { createKCC, createMechCollider, createWorld, destroyPieces, mechCapsule, Q_STATIC, Q_STATIC_MECH, RAPIER, type PhysWorld } from "../sim/physics";
+import { createKCC, createMechCollider, createWorld, destroyPieces, initPhysics, mechCapsule, stepWorld, Q_STATIC, Q_STATIC_MECH, RAPIER, type PhysWorld } from "../sim/physics";
 import { stepMove, type MoveState, type Mover } from "../sim/movement";
 import { angleDiff, dirFrom, DT, lerpAngle, lerpPose, mountMuzzle, wrapAngle, type Pose } from "../sim/kinematics";
 import { WeaponState } from "../sim/weaponState";
@@ -28,6 +28,8 @@ import { barrier, mods } from "../sim/passives";
 import { Input } from "../game/Input";
 import { TouchControls } from "../game/TouchControls";
 import { isTouch } from "../core/touch";
+import { LOW } from "../core/quality";
+import { Bench, type BenchResult } from "../game/Bench";
 
 // Remote mechs are drawn this many ticks in the past (relative to the newest snapshot arrival times),
 // adapted to measured arrival jitter: 2 snapshot intervals (survives one lost snapshot) + jitter margin.
@@ -59,7 +61,7 @@ interface Remote {
 export class GameScene implements Scene {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(70, 1, 0.5, 1600);
-  private map: MapDef;
+  private map!: MapDef;
   private phys!: PhysWorld;
   private mapRender!: MapRender;
   private fx!: Effects;
@@ -79,6 +81,8 @@ export class GameScene implements Scene {
   private deployed = false;
   /** the presets on the first-deploy menu */
   private menuStage: PresetStage | null = null;
+  /** the benchmark flight, while it runs (game/Bench.ts) */
+  private bench: Bench | null = null;
   /** live raid score per pilot, from every snapshot */
   private live = new Map<number, number>();
   private sun!: THREE.DirectionalLight;
@@ -145,14 +149,20 @@ export class GameScene implements Scene {
     private client: RoomClient,
     private init: MatchInit,
   ) {
-    this.map = getMap(init.map);
     this.me = init.you;
   }
 
   async enter() {
     const init = this.init;
-    this.phys = createWorld(this.map, init.destroyed);
-    this.mapRender = new MapRender(this.map, init.destroyed, this.phys.terrain);
+    const done = await showLoading();
+    try {
+      await Promise.all([loadMap(init.map), initPhysics()]);
+      this.map = getMap(init.map);
+      this.phys = createWorld(this.map, init.destroyed);
+      this.mapRender = new MapRender(this.map, init.destroyed, this.phys.terrain);
+    } finally {
+      done();
+    }
     this.scene.add(this.mapRender.group);
     this.sun = addLights(this.scene, this.map);
     this.fx = new Effects(this.scene);
@@ -185,11 +195,12 @@ export class GameScene implements Scene {
     this.setRoster(init.players);
     this.timeLeft = init.timeLimit;
     if (isTouch) {
-      this.touch = new TouchControls(this.hud.root, this.input, this.myChassis?.ability?.name ?? null, () => this.input.unlock());
+      this.touch = new TouchControls(this.hud.root, this.input, this.myChassis?.ability ?? null, () => this.input.unlock());
       this.touch.setGroup(this.activeGroup);
     }
 
     this.client.onGame = (msg, rel) => this.onMsg(msg, rel);
+    for (const [msg, rel] of this.client.early.splice(0)) this.onMsg(msg, rel);
     this.client.onStart = (i) => {
       // host restarted a match (e.g. after re-join)
       void this.app.go(new GameScene(this.app, this.client, i));
@@ -282,7 +293,7 @@ export class GameScene implements Scene {
       p.loadout.weapons.map((id) => weaponOrNull(id)?.name ?? null),
     );
     this.hud.setActiveGroup(this.activeGroup);
-    this.touch?.setAbility(this.myChassis.ability?.name ?? null);
+    this.touch?.setAbility(this.myChassis.ability ?? null);
   }
 
   // --------------------------------------------------------------- messages
@@ -574,12 +585,13 @@ export class GameScene implements Scene {
     prof.time("send", () => this.client.sendInputs({ t: "in", c: this.recent }));
 
     // debris physics
-    prof.time("physics", () => this.phys.world.step());
+    prof.time("physics", () => stepWorld(this.phys.world));
   }
 
   update(dt: number) {
     if (!this.myModel) return;
-    // mouse look (every frame for responsiveness)
+    // mouse look (every frame for responsiveness); a touch fire finger held off its landing point turns at a rate
+    this.touch?.update(dt);
     const look = this.input.look();
     this.camYaw = wrapAngle(this.camYaw + look.yaw);
     this.camPitch = Math.max(-0.9, Math.min(0.75, this.camPitch + look.pitch));
@@ -601,7 +613,7 @@ export class GameScene implements Scene {
 
     prof.time("remotes", () => this.updateRemotes(dt));
     prof.time("self", () => this.updateSelf(dt, alpha));
-    prof.time("camera", () => this.updateCamera());
+    prof.time("camera", () => (this.bench ? this.runBench(dt) : this.updateCamera()));
     prof.time("tags", () => this.placeTags());
     prof.time("npcs", () => this.npcs.update(dt, this.camera, this.app.width, this.app.height));
     prof.time("numbers", () => this.nums.update(dt, this.camera, this.app.width, this.app.height));
@@ -789,7 +801,9 @@ export class GameScene implements Scene {
     const ab = this.myChassis.ability;
     if (ab) {
       const ready = this.alive && this.st.jumpCd <= 0 && (ab.id !== "jump" || this.st.grounded);
-      this.hud.ability(ab.name, this.alive ? 1 - this.st.jumpCd / ab.cooldown : 0, ready, this.alive && this.st.mode === 1);
+      const prog = this.alive ? 1 - this.st.jumpCd / ab.cooldown : 0;
+      this.hud.ability(ab.name, prog, ready, this.alive && this.st.mode === 1);
+      this.touch?.abilityState(prog, ready, this.alive && this.st.mode === 1);
     }
     this.hud.setMode(this.myChassis, this.st.mode);
     const meFlags = this.myFlags;
@@ -875,6 +889,9 @@ export class GameScene implements Scene {
       settings.swapFire = swap.checked;
       saveSettings();
     };
+    // the profiler overlay, for devices without F3
+    const prof_ = h("input", { type: "checkbox", checked: prof.on }) as HTMLInputElement;
+    prof_.onchange = () => prof.toggle(prof_.checked);
     this.hud.overlay(
       h(
         "div",
@@ -884,6 +901,8 @@ export class GameScene implements Scene {
         h("button", { class: "btn primary big", onclick: () => (first ? this.firstDeploy() : this.input.lock()) }, first ? "Deploy" : "Resume"),
         h("label", { class: "field" }, h("span", { class: "label" }, "Sensitivity"), sens),
         h("label", { class: "field" }, h("span", { class: "label" }, "Swap fire buttons"), swap),
+        h("label", { class: "field" }, h("span", { class: "label" }, "Profiler"), prof_),
+        h("button", { class: "btn", onclick: () => this.startBench() }, "Benchmark"),
         isTouch ? null : h(
           "div",
           { class: "keys" },
@@ -912,6 +931,54 @@ export class GameScene implements Scene {
         ),
       ),
       first, // clicks on the panel must not grab the mouse before Deploy
+    );
+  }
+
+  // ------------------------------------------------------------ benchmark
+
+  private startBench() {
+    this.menuStage?.dispose();
+    this.menuStage = null;
+    this.hud.overlay(null);
+    this.bench = new Bench(this.map);
+  }
+
+  /** the camera flies the benchmark loop; the sun's shadow box follows it, as it follows the player in play */
+  private runBench(dt: number) {
+    const r = this.bench!.update(dt, this.camera);
+    const p = this.camera.position;
+    this.sun.target.position.set(p.x, p.y - 30, p.z);
+    this.sun.position.set(p.x + SUN_OFFSET.x, p.y - 30 + SUN_OFFSET.y, p.z + SUN_OFFSET.z);
+    this.aimDist = null;
+    this.aimTarget = null;
+    if (!r) return;
+    this.bench = null;
+    this.showBenchResult(r);
+  }
+
+  private showBenchResult(r: BenchResult) {
+    const info = this.app.renderer.info.render;
+    const rows: [string, string][] = [
+      ["FPS", r.fps.toFixed(1)],
+      ["Frame avg", `${r.avg.toFixed(1)} ms`],
+      ["Frame p95", `${r.p95.toFixed(1)} ms`],
+      ["Frame max", `${r.max.toFixed(1)} ms`],
+      ["GPU", prof.on && prof.gpu !== null ? `${prof.gpu.toFixed(1)} ms` : "—"],
+      ["Tier", LOW ? "LOW" : "HIGH"],
+      ["Render scale", this.app.renderScale.toFixed(2)],
+      ["Draws", String(info.calls)],
+      ["Triangles", String(info.triangles)],
+    ];
+    console.table(Object.fromEntries(rows));
+    this.hud.overlay(
+      h(
+        "div",
+        { class: "panel menu-panel" },
+        h("div", { class: "label" }, "Benchmark"),
+        ...rows.map(([k, v]) => h("div", { class: "field" }, h("span", { class: "label" }, k), h("span", { class: "mono" }, v))),
+        h("button", { class: "btn", onclick: () => this.showMenu() }, "Back"),
+      ),
+      true,
     );
   }
 

@@ -1,5 +1,5 @@
 import type { App, Scene } from "../core/app";
-import { h, toast } from "../core/dom";
+import { h, showLoading, toast } from "../core/dom";
 import { saveSettings, settings } from "../core/settings";
 import { session } from "../core/session";
 import { CHASSIS, MECH_SCALE as K } from "../content/mechs";
@@ -10,6 +10,8 @@ import { netMode, warmUp } from "../net/transport";
 import { sanitizeLoadout } from "../content/loadout";
 
 export class TitleScene implements Scene {
+  /** a menu: 30 frames a second is plenty */
+  maxFps = 30;
   private room = new Showroom();
   private models: MechModel[] = [];
   private t = 0;
@@ -36,12 +38,16 @@ export class TitleScene implements Scene {
     const bots = h("input", { class: "input small", type: "number", min: "0", max: "7", value: "3" }) as HTMLInputElement;
 
     const practice = async () => {
+      // the host loads and builds the map before the match starts
+      const done = await showLoading();
       try {
         const client = await session.startPractice(mapSel.value, Math.max(0, Math.min(7, Number(bots.value) || 0)));
         const init = client.lastInit ?? (await new Promise((r) => (client.onStart = r)));
         const { GameScene } = await import("./GameScene");
+        done();
         await this.app.go(new GameScene(this.app, client, init as never));
       } catch (e) {
+        done();
         toast(String((e as Error).message ?? e), "error");
       }
     };
@@ -61,6 +67,15 @@ export class TitleScene implements Scene {
     swap.onchange = () => {
       settings.swapFire = swap.checked;
       saveSettings();
+    };
+
+    // the tier is fixed when the renderer is made (antialias), so a change reloads the page
+    const quality = h("select", { class: "input" }, ...(["auto", "low", "high"] as const).map((q) => h("option", { value: q }, q.toUpperCase()))) as HTMLSelectElement;
+    quality.value = settings.quality;
+    quality.onchange = () => {
+      settings.quality = quality.value as typeof settings.quality;
+      saveSettings();
+      location.reload();
     };
 
     const mode = netMode();
@@ -104,6 +119,7 @@ export class TitleScene implements Scene {
             h("label", { class: "field" }, h("span", { class: "label" }, "Sensitivity"), sens),
             h("label", { class: "field" }, h("span", { class: "label" }, "Invert Y"), inv),
             h("label", { class: "field" }, h("span", { class: "label" }, "Swap fire buttons"), swap),
+            h("label", { class: "field" }, h("span", { class: "label" }, "Quality"), quality),
           ),
         ),
         h("div", { class: "status-line" }, h("span", { class: `lamp ${mode === "netlib" ? "on" : "warn"}` }, mode === "netlib" ? "Net online" : "Net local")),

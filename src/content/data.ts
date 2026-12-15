@@ -27,6 +27,19 @@ export interface GameData {
   /** shots converge on the aim point while the torso is within fullDeg of the camera, not at all beyond noneDeg */
   converge: { fullDeg: number; noneDeg: number; minDist: number };
   rewindMaxTicks: number;
+  /** render settings per tier, and the adaptive resolution (src/core/quality.ts) */
+  quality: { high: QualityTier; low: QualityTier; adaptive: { slowMs: number; fastMs: number; hold: number; step: number; minScale: number } };
+}
+
+export interface QualityTier {
+  /** cap on device pixels per CSS pixel */
+  pixelRatio: number;
+  antialias: boolean;
+  /** sun shadow map size (px) and half the size of the shadow box round the player (m) */
+  shadowMap: number;
+  shadowBox: number;
+  /** most debris fragments alive at once (also capped by destruction.json) */
+  debris: number;
 }
 
 export const GAME: GameData = gameJson;

@@ -27,6 +27,8 @@ function weaponPiece(id: string): Showpiece {
 }
 
 export class HangarScene implements Scene {
+  /** a menu: 30 frames a second is plenty */
+  maxFps = 30;
   private room = new Showroom();
   private rail: PresetRail;
   private spinner: Spinner;

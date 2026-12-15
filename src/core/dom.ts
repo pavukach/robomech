@@ -31,3 +31,14 @@ export function toast(msg: string, kind: "info" | "error" = "info") {
   setTimeout(() => t.classList.add("out"), 3500);
   setTimeout(() => t.remove(), 4000);
 }
+
+/**
+ * A `LOADING` readout over everything while a map is fetched and built. Resolves once it has been painted, so the
+ * blocking work after it does not freeze a blank screen; call the returned function to remove it.
+ */
+export async function showLoading(): Promise<() => void> {
+  const el = h("div", { class: "loading" }, "LOADING");
+  document.body.append(el);
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  return () => el.remove();
+}

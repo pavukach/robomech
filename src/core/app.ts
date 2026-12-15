@@ -1,12 +1,15 @@
 import * as THREE from "three";
 import { clear } from "./dom";
 import { prof } from "./profiler";
+import { Adaptive, Q } from "./quality";
 
 export interface Scene {
   enter(): void | Promise<void>;
   exit(): void;
   update(dt: number): void;
   resize?(w: number, h: number): void;
+  /** frame cap: menus animate slowly and need not run at the display rate (saves battery and heat on phones) */
+  maxFps?: number;
 }
 
 export class App {
@@ -14,11 +17,12 @@ export class App {
   ui: HTMLElement;
   private current: Scene | null = null;
   private last = performance.now();
+  private adaptive = new Adaptive(Math.min(Q.pixelRatio, devicePixelRatio));
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
     this.ui = ui;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Q.antialias, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(Q.pixelRatio, devicePixelRatio));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -26,6 +30,11 @@ export class App {
     window.addEventListener("resize", () => this.onResize());
     this.onResize();
     this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /** the adaptive resolution's current scale (1 = the tier's full pixel ratio) */
+  get renderScale() {
+    return this.adaptive.scale;
   }
 
   get width() {
@@ -51,8 +60,17 @@ export class App {
 
   private frame() {
     const now = performance.now();
+    const cap = this.current?.maxFps;
+    // a capped scene skips display frames until its interval is up (with a little slack for timer jitter)
+    if (cap && now - this.last < 1000 / cap - 2) return;
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
+    // drop the render resolution while frames stay slow, raise it again when they recover (capped frames are slow on purpose)
+    const ratio = cap ? this.renderer.getPixelRatio() : this.adaptive.frame(dt);
+    if (Math.abs(ratio - this.renderer.getPixelRatio()) > 0.01) {
+      this.renderer.setPixelRatio(ratio);
+      this.renderer.setSize(this.width, this.height);
+    }
     prof.frame();
     prof.begin("frame");
     this.current?.update(dt);

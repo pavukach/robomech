@@ -107,9 +107,12 @@ export class Hud {
 
   private setCell(cell: Cell, hp: number, max: number) {
     const f = max > 0 ? Math.max(0, Math.min(1, hp / max)) : 0;
-    cell.val.textContent = String(Math.max(0, Math.ceil(hp)));
-    cell.fill.style.height = `${Math.round(f * 100)}%`;
-    cell.box.dataset.level = level(f);
+    const v = String(Math.max(0, Math.ceil(hp)));
+    if (cell.val.textContent !== v) cell.val.textContent = v;
+    const ht = `${Math.round(f * 100)}%`;
+    if (cell.fill.style.height !== ht) cell.fill.style.height = ht;
+    const lv = level(f);
+    if (cell.box.dataset.level !== lv) cell.box.dataset.level = lv;
   }
 
   setupWeapons(loadout: Loadout, c: ChassisDef, names: (string | null)[]) {
@@ -172,11 +175,15 @@ export class Hud {
         r.row.classList.add("empty");
         return;
       }
-      r.bar.style.width = `${Math.round(w.fraction() * 100)}%`;
-      r.ammo.textContent = w.def.kind === "barrier" ? `${String(Math.ceil(w.ammo)).padStart(4, "0")}` : r.passive ? "" : `${String(Math.ceil(w.ammo)).padStart(2, "0")}/${w.def.clip}`;
-      const f = w.hp / w.def.hp;
-      r.dur.textContent = String(Math.max(0, Math.ceil(w.hp)));
-      r.dur.dataset.level = level(f);
+      // DOM writes only on change: this runs every frame for every row
+      const width = `${Math.round(w.fraction() * 100)}%`;
+      if (r.bar.style.width !== width) r.bar.style.width = width;
+      const ammo = w.def.kind === "barrier" ? `${String(Math.ceil(w.ammo)).padStart(4, "0")}` : r.passive ? "" : `${String(Math.ceil(w.ammo)).padStart(2, "0")}/${w.def.clip}`;
+      if (r.ammo.textContent !== ammo) r.ammo.textContent = ammo;
+      const dur = String(Math.max(0, Math.ceil(w.hp)));
+      if (r.dur.textContent !== dur) r.dur.textContent = dur;
+      const lv = level(w.hp / w.def.hp);
+      if (r.dur.dataset.level !== lv) r.dur.dataset.level = lv;
       let s = "";
       let cls = "";
       if (r.stowed) [s, cls] = ["Stowed", "stowed"];
@@ -184,9 +191,10 @@ export class Hud {
       else if (w.state === WState.Overheated) [s, cls] = ["Overheat", "overheat"];
       else if (w.state === WState.Destroyed) [s, cls] = ["Offline", "destroyed"];
       if (r.state.textContent !== s) r.state.textContent = s;
-      r.row.dataset.state = cls;
+      if (r.row.dataset.state !== cls) r.row.dataset.state = cls;
       // the range lamp: full damage / falling off / out of range. It never stops a weapon firing.
-      r.row.dataset.zone = dist === null || r.passive ? "" : dist > w.def.range ? "out" : dist > w.def.optimal ? "falloff" : "ok";
+      const zone = dist === null || r.passive ? "" : dist > w.def.range ? "out" : dist > w.def.optimal ? "falloff" : "ok";
+      if (r.row.dataset.zone !== zone) r.row.dataset.zone = zone;
     });
   }
 

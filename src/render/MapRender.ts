@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GroundDef, MapDef } from "../content/world";
+import { Q } from "../core/quality";
 import { outerGeometry, type Terrain, type GroundGeo, type PieceGeo } from "../sim/ground";
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -123,7 +124,7 @@ class ShardRender {
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
-    geo.computeVertexNormals();
+    // no normals: the material is flat shaded, which takes them from the screen-space derivatives
     geo.computeBoundingSphere();
     const m = new THREE.Mesh(geo, this.mat);
     m.castShadow = true;
@@ -260,8 +261,8 @@ export function addLights(scene: THREE.Scene, map: MapDef): THREE.DirectionalLig
   const sun = new THREE.DirectionalLight(0xfff1dc, 2.2);
   sun.position.copy(SUN_OFFSET);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(4096, 4096);
-  const s = 220;
+  sun.shadow.mapSize.set(Q.shadowMap, Q.shadowMap);
+  const s = Q.shadowBox;
   sun.shadow.camera.left = -s;
   sun.shadow.camera.right = s;
   sun.shadow.camera.top = s;

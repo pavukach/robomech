@@ -50,6 +50,13 @@ Code: `src/content/rooms.ts`, `src/core/session.ts`, `src/net/transport.ts`, `sr
 - **The lobby list** comes from the server, filtered to the same bake hash. The host keeps its lobby's status (name, mode, map, host, in game) in the lobby's custom data, updated only on change; the player count is netlib's own.
 - **Local mode** has no server: hosts broadcast adverts over `BroadcastChannel`, and a fixed room goes to whoever answers first, with a lower-id tie-break.
 
+## Offline
+
+Code: `public/sw.js`, `public/manifest.webmanifest`, registration in `src/main.ts` (production builds only, scoped to the base path).
+
+- The game is installable (fullscreen, landscape). Hashed files under `assets/` (JS, CSS, `.rmap` maps) are cache-first and cached when first fetched; pages are network-first with the cached copy as fallback. Cross-origin traffic (signalling) is never touched.
+- When a fresh `index.html` differs from the cached one, cached assets the new build no longer references are dropped. Bumping `VERSION` in `sw.js` drops every cache.
+
 ## Limitations
 
 - Host leaves = room closes (no host migration).

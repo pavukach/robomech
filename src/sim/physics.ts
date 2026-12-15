@@ -1,4 +1,4 @@
-import RAPIER from "@dimforge/rapier3d-compat";
+import type RapierNS from "@dimforge/rapier3d-compat";
 import { Euler, Quaternion } from "three";
 import type { BoxDef } from "../content/maps";
 import type { MapDef } from "../content/world";
@@ -6,11 +6,29 @@ import { GAME } from "../content/data";
 import { MECH_SCALE, type ChassisDef } from "../content/mechs";
 import { Terrain, type GroundGeo, type PieceGeo } from "./ground";
 
-export { RAPIER };
+/**
+ * The physics engine (WebAssembly, megabytes): its own chunk, fetched by `initPhysics` and not at startup, so the
+ * title screen shows without it. A live binding: set once `initPhysics` resolves; every user awaits that first
+ * (the lobby, practice and the host do).
+ */
+export let RAPIER: typeof RapierNS = undefined as unknown as typeof RapierNS;
+/** the engine's types, usable before it loads */
+// eslint-disable-next-line @typescript-eslint/no-namespace
+export declare namespace RAPIER {
+  type World = RapierNS.World;
+  type Collider = RapierNS.Collider;
+  type ColliderDesc = RapierNS.ColliderDesc;
+  type KinematicCharacterController = RapierNS.KinematicCharacterController;
+  type Ray = RapierNS.Ray;
+}
 
 let ready: Promise<void> | null = null;
 export function initPhysics(): Promise<void> {
-  ready ??= RAPIER.init();
+  ready ??= import("@dimforge/rapier3d-compat").then(async (m) => {
+    await m.default.init();
+    RAPIER = m.default;
+    if (import.meta.env.DEV) (globalThis as { __rapier?: unknown }).__rapier = m.default; // for console benchmarks
+  });
   return ready;
 }
 
@@ -62,6 +80,16 @@ function boxCollider(world: RAPIER.World, b: BoxDef): RAPIER.Collider {
   return world.createCollider(desc);
 }
 
+/**
+ * One physics step. `world.step()` in this rapier build also re-syncs its JS wrappers with every collider after the
+ * step (for soft bodies the engine may split off), a JS-to-WebAssembly call per collider: with ~13k static pieces that
+ * was most of the step. Nothing here creates soft bodies or engine-made colliders, so the pipeline step alone is
+ * enough; colliders we add or remove ourselves are tracked by `createCollider` / `removeCollider` as usual.
+ */
+export function stepWorld(w: RAPIER.World) {
+  w.physicsPipeline.step(w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase, w.bodies, w.colliders, w.softBodies, w.impulseJoints, w.multibodyJoints, w.ccdSolver);
+}
+
 export interface PhysWorld {
   world: RAPIER.World;
   map: MapDef;
@@ -100,7 +128,7 @@ export function createWorld(map: MapDef, destroyed: Iterable<number> = []): Phys
     if (!dead.has(p.id)) pw.pieceByHandle.set(col.handle, p.id); // a broken cell's floor is bedrock: no piece
     return col;
   });
-  world.step(); // scene queries only see colliders once the world has stepped
+  stepWorld(world); // scene queries only see colliders once the world has stepped
   return pw;
 }
 

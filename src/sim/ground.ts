@@ -160,6 +160,8 @@ export class Terrain {
       const centre = [cx, heightAt(this.g, cx, cz) + cd, cz];
       const kind = f.l === TOP ? 0 : floor ? 2 : 1;
       const want: [number, number, number] = f.l === TOP || floor ? [0, 1, 0] : f.l === BOTTOM ? [0, -1, 0] : [centre[0] - mx, centre[1] - my, centre[2] - mz];
+      // fanned round the centre, which follows the relief: the face is bent over the hills, and this extra sample is
+      // what keeps it on them (a fan from a corner cut long slivers across the bend: stretched shards, uneven bedrock)
       for (let i = 0; i < pts.length; i++) {
         const a = pts[i], d = pts[(i + 1) % pts.length];
         const ux = a[0] - centre[0], uy = a[1] - centre[1], uz = a[2] - centre[2];

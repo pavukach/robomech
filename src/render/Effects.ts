@@ -51,15 +51,32 @@ export class Effects {
 
   constructor(private scene: THREE.Scene) {}
 
+  /** spent effect materials, reused so heavy fire does not allocate (and later collect) one per tracer and flash; by kind */
+  private free: Record<"add" | "fade" | "dust", THREE.MeshBasicMaterial[]> = { add: [], fade: [], dust: [] };
+  private kinds = new WeakMap<THREE.MeshBasicMaterial, "add" | "fade" | "dust">();
+
+  private take(kind: "add" | "fade" | "dust", color: number, opacity: number) {
+    let m = this.free[kind].pop();
+    if (!m) {
+      m =
+        kind === "dust"
+          ? new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })
+          : new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, vertexColors: kind === "fade" });
+      this.kinds.set(m, kind);
+    }
+    m.color.setHex(color);
+    m.opacity = opacity;
+    return m;
+  }
+
+  private release(m: THREE.MeshBasicMaterial) {
+    const k = this.kinds.get(m);
+    if (k && this.free[k].length < 256) this.free[k].push(m);
+    else m.dispose();
+  }
+
   private basic(color: number, opacity = 1) {
-    return new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false,
-    });
+    return this.take("add", color, opacity);
   }
 
   /**
@@ -73,8 +90,7 @@ export class Effects {
     const laser = def.model === "laser";
     const thick = S * (laser ? { light: 0.07, medium: 0.11, heavy: 0.2 }[def.cls] : def.model === "seer" ? 0.03 : 0.05);
     const life = laser ? 0.12 + (def.cls === "heavy" ? 0.12 : 0) : 0.07;
-    const mat = this.basic(def.color, 0.9);
-    if (hit === null) mat.vertexColors = true;
+    const mat = this.take(hit === null ? "fade" : "add", def.color, 0.9);
     const m = new THREE.Mesh(hit === null ? CYL_FADE : CYL, mat);
     m.position.set(from[0], from[1], from[2]);
     m.lookAt(to[0], to[1], to[2]);
@@ -97,7 +113,7 @@ export class Effects {
   /** a break's mini-explosion: a short bright pop and a puff of dust in the broken material's colour, swelling out */
   burst(p: V3, radius: number, color: number) {
     this.flash(p, 0xffd9a0, radius * 0.35, 0.1, 0.8);
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false });
+    const mat = this.take("dust", color, 0.55);
     const m = new THREE.Mesh(SPHERE, mat);
     m.position.set(p[0], p[1], p[2]);
     m.scale.setScalar(radius * 0.3);
@@ -154,7 +170,7 @@ export class Effects {
       if (f.grow) f.obj.scale.setScalar(f.base! + (f.grow - f.base!) * (1 - k * k));
       if (f.life <= 0) {
         f.obj.removeFromParent();
-        f.mat.dispose();
+        this.release(f.mat);
         this.fading.splice(i, 1);
       }
     }
@@ -192,6 +208,7 @@ export class Effects {
     }
     for (const id of [...this.projs.keys()]) this.removeProj(id);
     for (const m of this.projMats.values()) m.dispose();
+    for (const list of Object.values(this.free)) for (const m of list.splice(0)) m.dispose();
     this.fading = [];
   }
 }

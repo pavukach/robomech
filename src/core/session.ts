@@ -106,7 +106,7 @@ class Session {
     this.client.join(settings.name, currentLoadout());
     // wait for welcome before starting
     await new Promise((r) => setTimeout(r, 30));
-    host.startMatch();
+    await host.startMatch();
     return this.client;
   }
 

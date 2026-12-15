@@ -11,8 +11,8 @@
   "terrain": {
     "tile": 8,
     "cell": 4,
-    "shell": 12,
-    "layers": 2,
+    "shell": 27,
+    "layers": 4,
     "margin": 700,
     "outerCell": 24,
     "flatMargin": 10,

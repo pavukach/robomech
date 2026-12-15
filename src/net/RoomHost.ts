@@ -3,7 +3,7 @@ import { prof } from "../core/profiler";
 import { CHASSIS } from "../content/mechs";
 import { WEAPONS } from "../content/weapons";
 import { MAPS } from "../content/maps";
-import { BAKE_HASH } from "../content/world";
+import { BAKE_HASH, loadMap } from "../content/world";
 import { HostSim } from "../sim/HostSim";
 import { DT } from "../sim/kinematics";
 import { initPhysics } from "../sim/physics";
@@ -226,9 +226,11 @@ export class RoomHost {
     this.broadcastRoom();
   }
 
-  startMatch() {
+  async startMatch() {
     if (this.phase !== "lobby" || this.closed) return;
     this.phase = "game";
+    await loadMap(this.settings.map);
+    if (this.closed) return;
     const sim = new HostSim({
       map: this.settings.map,
       mode: this.settings.mode,
