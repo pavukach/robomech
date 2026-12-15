@@ -16,10 +16,22 @@ export interface LegRig {
   ratio: number;
   /** ankle height above the sole */
   ankle: number;
+  /** dead pose [thigh, shin] (default: kneeling) */
+  dead?: [number, number];
+}
+
+/** a left leg's hip joint in the hip bone's space (the right leg mirrors it); `yaw` turns the leg's plane outward */
+export interface HipJoint {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
 }
 
 export interface MechSpec {
   leg: LegRig;
+  /** the left legs' hip joints, one per leg pair, all at the same height. Default: one at (legX, 0, 0) facing forward */
+  hipJoints?(c: ChassisDef): HipJoint[];
   /** hip bone: origin at hip height, centre of the mech */
   hips(p: Parts, c: ChassisDef): void;
   /** left thigh: origin at the hip joint, hangs down to (0, -len, 0). The right leg is the mirror. */
@@ -30,13 +42,20 @@ export interface MechSpec {
   foot(p: Parts, c: ChassisDef): void;
   /** torso bone: origin at the torso pivot. Static shoulders and weapon pylons belong here. */
   torso(p: Parts, c: ChassisDef): void;
+  /** optional part of the torso that keeps the legs' heading instead of turning with the torso (Bee-K's lower half) */
+  base?(p: Parts, c: ChassisDef): void;
   /** left arm: origin at the arm's hardpoint, which is also the pitch pivot. The right arm is the mirror. */
   arm(p: Parts, c: ChassisDef, m: MountDef): void;
 }
 
-/** thigh and shin lengths that put the sole exactly on the ground at rest */
-export function legLengths(c: ChassisDef, r: LegRig): [number, number] {
-  const drop = c.dims.legH - r.ankle;
+/** the hip joints of a chassis' left legs */
+export function hipJoints(spec: MechSpec, c: ChassisDef): HipJoint[] {
+  return spec.hipJoints?.(c) ?? [{ x: c.dims.legX, y: 0, z: 0, yaw: 0 }];
+}
+
+/** thigh and shin lengths that put the sole exactly on the ground at rest, from a hip joint `hipY` above hip height */
+export function legLengths(c: ChassisDef, r: LegRig, hipY = 0): [number, number] {
+  const drop = c.dims.legH + hipY - r.ankle;
   const thigh = drop / (Math.cos(r.thigh) + r.ratio * Math.cos(r.thigh + r.shin));
   return [thigh, thigh * r.ratio];
 }
@@ -373,7 +392,7 @@ const ibex: MechSpec = {
 };
 
 // ---------------------------------------------------------------------------
-// JANUS: weapon swapper. Bastion's legs; two faces (visors front and back), arms for one set, a roof rack for the other.
+// JANUS: weapon swapper. Bastion's legs; two faces (visors front and back), arms for one set, the roof for the other; a back rack where the top set folds.
 // ---------------------------------------------------------------------------
 const janus: MechSpec = {
   ...bastion,
@@ -389,10 +408,22 @@ const janus: MechSpec = {
       p.block("body", [0.95, 0.6, 0.5], { at: [0, 0.75, s * 0.95], taper: [0.85, 0.7], bevel: 0.08 });
       p.block("glass", [0.7, 0.13, 0.08], { at: [0, 0.8, s * 1.24] });
     }
-    // roof rack: where the second weapon set is stowed
+    // roof: the top set's base
     p.block("dark", [1.5, 0.35, 1.4], { at: [0, 1.0, 0.05], bevel: 0.06 });
     p.rod("metal", 0.05, [-0.7, 1.2, -0.65], [0.7, 1.2, -0.65]);
     p.rod("metal", 0.05, [-0.7, 1.2, 0.75], [0.7, 1.2, 0.75]);
+    // back rack: the top set folds onto it, one clamp per stow pose (MountDef.stow)
+    const racked = c.mounts.filter((m) => m.comp === "torso" && m.stow);
+    if (racked.length) {
+      const xs = racked.map((m) => m.stow!.offset[0]);
+      const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+      const ry = Math.min(...racked.map((m) => m.stow!.offset[1]));
+      p.block("dark", [x1 - x0 + 0.45, 0.3, 0.25], { at: [(x0 + x1) / 2, ry, -1.1], bevel: 0.05 });
+      for (const m of racked) {
+        const [x, y, z] = m.stow!.offset;
+        p.rod("dark", 0.1, [x, y, -1.1], [x, y, z]);
+      }
+    }
     p.rod("dark", 0.28, [1.2, 0.4, -0.1], [d.armX - 0.3, 0.4, -0.1], { sides: 8, mirror: true });
     const pauldron = { at: [d.armX, 0.9, -0.1] as V3, taper: [0.75, 0.85] as [number, number], bevel: 0.1, mirror: true };
     p.block("body", [1.2, 0.5, 1.4], pauldron);
@@ -402,12 +433,13 @@ const janus: MechSpec = {
 };
 
 // ---------------------------------------------------------------------------
-// BEE-K: a ball on stub legs. The top and side weapons and the legs pull into it to roll.
+// BEE-K: a ball on stub legs. The legs pull into it to roll; the weapons stay out.
 // ---------------------------------------------------------------------------
-/** low-poly sphere: four rings of ten points and two poles */
-function ball(p: Parts, mat: "body" | "dark", r: number) {
-  const pts: V3[] = [[0, -r, 0], [0, r, 0]];
-  for (const lat of [-0.95, -0.35, 0.35, 0.95]) {
+/** low-poly half sphere, split at the equator: rings of ten points and a pole (`up`: the upper half) */
+function halfBall(p: Parts, mat: "body" | "dark", r: number, up: boolean) {
+  const s = up ? 1 : -1;
+  const pts: V3[] = [[0, s * r, 0]];
+  for (const lat of [0, 0.4, 0.95].map((l) => l * s)) {
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2;
       pts.push([Math.cos(a) * r * Math.cos(lat), Math.sin(lat) * r, Math.sin(a) * r * Math.cos(lat)]);
@@ -416,35 +448,67 @@ function ball(p: Parts, mat: "body" | "dark", r: number) {
   p.hull(mat, pts);
 }
 
+/** Bee-K's hip sockets: a little below the ball's centre, sunk into its surface, splayed diagonally */
+function beekJoints(c: ChassisDef): HipJoint[] {
+  const r = c.dims.torso[1];
+  const dy = 0.35 * r;
+  const out = Math.sqrt(r * r - dy * dy) * 0.9;
+  const y = c.dims.torsoY - c.dims.legH - dy;
+  return [BEEK_SPLAY, Math.PI - BEEK_SPLAY].map((yaw) => ({ x: Math.sin(yaw) * out, y, z: Math.cos(yaw) * out, yaw }));
+}
+/** front legs point this far (rad) out from straight ahead, back legs as far out from straight behind */
+const BEEK_SPLAY = 1.0;
+
 const beek: MechSpec = {
-  leg: { knee: 1, thigh: -0.3, shin: 0.6, ratio: 1, ankle: 0.3 },
+  // spider legs: the thigh rises from its socket to a knee above the ball's equator, the long shin reaches down and out
+  leg: { knee: 1, thigh: -2.3, shin: 2.02, ratio: 2.6, ankle: 0.22, dead: [-1.5, 2.6] },
+  hipJoints: beekJoints,
 
   hips(p, c) {
-    const x = c.dims.legX;
-    p.block("dark", [x * 2 - 0.3, 0.4, 0.7], { at: [0, 0, 0], bevel: 0.08 });
+    // a socket ring per leg, half sunk into the ball (the hips turn with the legs, the ball with the torso)
+    for (const j of beekJoints(c)) {
+      p.block("dark", [0.62, 0.62, 0.5], { at: [j.x, j.y, j.z], rot: [0, j.yaw, 0], bevel: 0.12, mirror: true });
+      p.rod("accent", 0.36, [j.x * 0.92, j.y, j.z * 0.92], [j.x * 1.08, j.y, j.z * 1.08], { sides: 8, mirror: true });
+    }
   },
 
   thigh(p, len) {
-    p.rod("dark", 0.26, [-0.34, 0, 0], [0.34, 0, 0], { sides: 8 });
-    p.block("body", [0.5, len, 0.55], { at: [0, -len / 2, 0], taper: [1.2, 1.2], bevel: 0.08 });
+    p.rod("dark", 0.22, [-0.24, 0, 0], [0.24, 0, 0], { sides: 8 });
+    const seg = { at: [0, -len / 2, 0] as V3, taper: [1.25, 1.35] as [number, number], bevel: 0.06 };
+    p.block("body", [0.26, len, 0.3], seg);
+    p.band("accent", [0.26, len, 0.3], seg, 0.55, 0.75, 0.025);
+    p.rod("metal", 0.05, [0, -0.15, 0.22], [0, -len + 0.15, 0.17]);
+    p.rod("dark", 0.17, [-0.2, -len, 0], [0.2, -len, 0], { sides: 8 });
   },
 
   shin(p, len) {
-    p.rod("dark", 0.2, [-0.3, 0, 0], [0.3, 0, 0], { sides: 8 });
-    p.block("body", [0.44, len, 0.46], { at: [0, -len / 2, 0], taper: [1.2, 1.2], bevel: 0.08 });
-    p.rod("dark", 0.17, [-0.24, -len, 0], [0.24, -len, 0], { sides: 8 });
+    // long and tapering to the tip, a dark armoured stretch near the knee
+    p.block("body", [0.24, len, 0.28], { at: [0, -len / 2, 0], taper: [1.5, 1.6], bevel: 0.05 });
+    p.block("dark", [0.3, len * 0.3, 0.36], { at: [0, -len * 0.2, 0], taper: [1.1, 1.1], bevel: 0.05 });
+    p.rod("metal", 0.04, [0, -0.3, -0.2], [0, -len * 0.75, -0.12]);
   },
 
   foot(p) {
-    p.block("dark", [0.4, 0.28, 0.4], { at: [0, -0.1, 0], bevel: 0.06 });
-    p.block("body", [0.6, 0.2, 0.9], { at: [0, -0.2, 0.15], taper: [0.85, 0.75], shift: [0, -0.05], bevel: 0.05 });
+    // a claw tip: the sole is a point on the ground
+    const a = beek.leg.ankle;
+    p.hull("dark", [
+      [0.1, 0.06, 0.1], [-0.1, 0.06, 0.1], [0.1, 0.06, -0.1], [-0.1, 0.06, -0.1],
+      [0.05, -a, 0.12], [-0.05, -a, 0.12], [0, -a, 0.02],
+    ]);
+  },
+
+  // the lower half keeps the legs' heading, the upper half (visor, weapons) turns with the torso
+  base(p, c) {
+    const r = c.dims.torso[1];
+    halfBall(p, "body", r, false);
+    p.rod("accent", r * 1.02, [0, -0.12, 0], [0, 0.02, 0], { sides: 10 });
   },
 
   torso(p, c) {
     const r = c.dims.torso[1];
-    ball(p, "body", r);
-    // equator stripe, visor, and the sockets the weapons pull back into
-    p.rod("accent", r * 1.02, [0, -0.1, 0], [0, 0.1, 0], { sides: 10 });
+    halfBall(p, "body", r, true);
+    p.rod("dark", r * 0.99, [0, 0, 0], [0, 0.06, 0], { sides: 10 });
+    // visor and the weapon sockets
     p.block("glass", [r * 0.8, r * 0.22, 0.1], { at: [0, r * 0.3, r * 0.92], rot: [-0.25, 0, 0] });
     for (const m of c.mounts) {
       const [x, y, z] = m.offset;

@@ -10,7 +10,7 @@ Numbers: `data/mechs.json`. Code: `src/content/mechs.ts`, `src/sim/movement.ts`.
 | `ferret` | Light: dasher. Dash. Three light hardpoints and little HP. |
 | `bastion` | Medium: balanced, no ability. Medium arms, light shoulders. |
 | `ibex` | Medium: jumper. A lower, longer jump than Wisp's. Medium arms and one light shoulder, less HP than Bastion. |
-| `beek` | Medium: a ball on stub legs. Roll. One heavy weapon on top and two light ones on the sides. |
+| `beek` | Medium: a ball on four spider legs. Roll. One heavy weapon on top and two light ones on the sides. |
 | `janus` | Medium: weapon swapper. Swap between two sets of weapons. |
 | `goliath` | Heavy: slow, most HP, heavy arms, medium shoulders and a light chest weapon. No ability. |
 
@@ -24,8 +24,8 @@ An ability is bound to **Space** and shares one cooldown (`ability.cooldown` in 
 |---|---|
 | **Jump** | On the ground: launch upwards. Not with broken legs. |
 | **Dash** | A short, committed burst of speed in the direction you are moving (or looking, if standing). Works in the air; steering is locked for its duration. Not with broken legs. |
-| **Roll** | Toggle. Legs and **every weapon retract** and the mech becomes a ball that rolls at a multiple of its speed in whatever direction it is pushed, with no turning penalty, and unaffected by broken legs. Hits on a ball land on the body only, and the ball sits on the ground. Press again to stand and re-arm: weapons keep their ammo. The cooldown stops it flickering. |
-| **Swap** | Toggle between two weapon sets (`set` 0 or 1 on each hardpoint). Only the active set can fire. **A set brought out is unloaded** and reloads from empty, so a swap costs a full reload: it is balanced around fighting with one set, with the other as a change of plan. Damage to a stowed weapon still wears it down. |
+| **Roll** | Toggle. The legs retract and the mech becomes a ball, unaffected by broken legs. The movement keys pick **the direction to roll in**; the ball's heading swings round to it at a limited rate (`turnRate`), so it curves and can't flip round in an instant, and it rolls along its heading at a multiple of its speed (`speedMul`), reaching it (and stopping when let go) over a short `inertia`. **The weapons retract into the ball:** they can't fire (and their passives are off, as if stowed), but they keep reloading at half speed (`reloadMul`). Hits on a ball land on the body only (no legs, no weapons), and the ball sits on the ground. Press again to stand. The cooldown stops it flickering. |
+| **Swap** | Toggle between two weapon sets (`set` 0 or 1 on each hardpoint). Only the active set can fire. **A set brought out is unloaded** and reloads from empty, so a swap costs a full reload: it is balanced around fighting with one set, with the other as a change of plan. The stowed set stays on the mech (top weapons on the back, arm weapons slid back along the forearm: [models.md](models.md#ability-animation)) and can still be hit there; damage wears it down. |
 
 Bots use them: jump and dash to get unstuck, dash around a target, roll while travelling and unroll to fight, swap to the long set beyond about 130 m and back inside 90 m.
 
@@ -37,11 +37,11 @@ Each hardpoint has a **class** (light / medium / heavy), a **mount** (arm or tor
 
 ## Mobility
 
-Mechs are all-terrain: they step over ~4 m ledges and climb steep hills (about 70°) at full speed. Even without a jump, they can scramble up exposed crater walls by moving into them. Bots use the same movement, and change direction (and jump, if they can) when they notice they are stuck. Legs place their feet on the real ground ([models.md](models.md#animation)).
+Mechs are all-terrain: they step over ~4 m ledges and climb steep hills (about 70°) at full speed. Even without a jump, they can scramble up the walls of pits they dug by moving into them. Bots use the same movement, and change direction (and jump, if they can) when they notice they are stuck. Legs plant their feet on the real ground and step over ledges ([models.md](models.md#animation)).
 
 ## Health
 
-Only the **torso** and the **legs** have HP; an arm's health is its weapon's durability ([combat.md](combat.md#damage)).
+Only the **torso** and the **legs** have HP; an arm's health is its weapon's durability, and every weapon can be hit on its own ([combat.md](combat.md#damage)).
 
 - Losing the torso kills the mech.
 - Destroyed legs halve speed.
@@ -56,3 +56,11 @@ Two independent turn rates per chassis:
 - **Torso** follows the camera yaw at a limited rate. Weapons point where the torso points, not where the camera looks. Pitch is not rate-limited.
 
 Effect on aiming and HUD: [combat.md](combat.md#aiming).
+
+## Decisions
+
+- **"Halve reload in sphere form instead of disabling it"** was read as: the ball's weapons reload at half speed (not twice as fast). Value: `reloadMul` on the roll ability.
+- **"Weapons retract inside the ball, can't fire but still reload, just slower":** retracted counts as stowed everywhere (no firing, no passives, no barrier, no hit box of their own, `STOWED` on the HUD), except that reloads and recharges keep running at `reloadMul`. A manual reload (R) works while rolled.
+- **Ball inertia** is carried in the movement state (`rx`, `rz`), so prediction replays it exactly. A wall it can't climb takes the speed going into it; slopes and seams in the ground take none (keeping only the speed it actually moved made it crawl up any hill and lose speed on flat ground).
+- **"Ball: simple movement, can't turn instantly, the keys change its rolling direction, quick to top speed":** the keys set the direction to roll in; the heading swings round to it at `turnRate` (so reversing is a U-turn), and the speed follows over a short `inertia`. A force model with coasting and slope pull was tried and dropped as too slow.
+- **All hardpoints default to fire group 1** (saved presets keep the groups they have).

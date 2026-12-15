@@ -1,15 +1,17 @@
 {
   "duration": 300,
   "firstWave": 3,
-  "waveInterval": 8,
-  "waveSize": [1, 3],
-  "baseAlive": 5,
-  "perPlayer": 3,
+  "waveInterval": 14,
+  "waveSize": [1, 2],
+  "baseAlive": 3,
+  "perPlayer": 2,
   "dropHeight": 150,
   "fallSpeed": 32,
+  "climb": 40,
+  "step": 1.2,
   "playerKill": 100,
   "playerRemnant": 60,
-  "scrapValue": 15,
-  "scrapLife": 40,
-  "pickupRadius": 9
+  "pickupRadius": 9,
+  "healShare": 0.3,
+  "pickupLife": 40
 }

@@ -4,7 +4,7 @@
  * result through `src/content/world.ts`, never these layouts directly. Scale: docs/game-design.md.
  */
 import { rng } from "../core/rng";
-import { makeRelief, valueNoise, type Ravine, type Relief } from "./relief";
+import { makeRelief, valueNoise, type Plain, type Ravine, type Relief } from "./relief";
 
 export interface BoxDef {
   x: number;
@@ -50,6 +50,8 @@ export interface MapLayout {
   /** hill height (m), feature size (m), noise seed */
   hills: { height: number; scale: number; seed: number };
   ravines: Ravine[];
+  plains?: Plain[];
+  ridges?: Ravine[];
 }
 
 export interface MapInfo {
@@ -59,8 +61,9 @@ export interface MapInfo {
 }
 
 export const MAPS: MapInfo[] = [
-  { id: "highlands", name: "Highlands", desc: "Pine forests on rolling hills, a ravine with two bridges." },
-  { id: "badlands", name: "Badlands", desc: "Red mesas and open desert split by a canyon." },
+  { id: "highlands", name: "Highlands", desc: "Pinewood, rolling hills and open meadows, a ravine with three bridges." },
+  { id: "badlands", name: "Badlands", desc: "A mesa maze, open salt pans and a canyon with three bridges." },
+  { id: "tundra", name: "Tundra", desc: "Frozen open plain, rocky ridges and a ruined station." },
 ];
 
 const CELL = 6; // building block size
@@ -242,7 +245,7 @@ class Builder {
    * Trees on any ground that is gentle and outside the ravines, where the forest noise is high enough.
    * `pick` chooses the tree for a spot.
    */
-  forest(R: Relief, half: number, o: { seed: number; thr: number; spacing: number; avoid: number; tree: (x: number, z: number, r: () => number) => void }) {
+  forest(R: Relief, half: number, o: { seed: number; thr: number; spacing: number; avoid: number; bias?: (x: number, z: number) => number; tree: (x: number, z: number, r: () => number) => void }) {
     const r = rng(o.seed);
     const big = valueNoise(o.seed + 1);
     const small = valueNoise(o.seed + 2);
@@ -250,7 +253,7 @@ class Builder {
       for (let gx = -half + 20; gx < half - 20; gx += o.spacing) {
         const x = gx + (r() - 0.5) * o.spacing * 0.8;
         const z = gz + (r() - 0.5) * o.spacing * 0.8;
-        const dens = big(x / 90, z / 90) * 0.75 + small(x / 28, z / 28) * 0.25;
+        const dens = big(x / 90, z / 90) * 0.75 + small(x / 28, z / 28) * 0.25 + (o.bias?.(x, z) ?? 0);
         if (dens < o.thr || R.carve(x, z) > 0.3 || R.slope(x, z) > 0.55) continue;
         if (this.spawns.some((s) => Math.hypot(s.x - x, s.z - z) < o.avoid)) continue;
         if (!this.free(x, z, 10)) continue;
@@ -259,18 +262,94 @@ class Builder {
   }
 
   /** boulders scattered over free, gentle ground */
-  scatter(R: Relief, half: number, seed: number, count: number, size: [number, number], color: number) {
+  scatter(R: Relief, half: number, seed: number, count: number, size: [number, number], color: number, where: (x: number, z: number) => boolean = () => true) {
     const r = rng(seed);
     for (let n = 0, placed = 0; n < count * 20 && placed < count; n++) {
       const x = (r() * 2 - 1) * (half - 25);
       const z = (r() * 2 - 1) * (half - 25);
       const s = size[0] + r() * (size[1] - size[0]);
-      if (R.carve(x, z) > 0.3 || R.slope(x, z) > 0.6 || !this.free(x, z, s + 6)) continue;
+      if (!where(x, z) || R.carve(x, z) > 0.3 || R.slope(x, z) > 0.6 || !this.free(x, z, s + 6)) continue;
       if (this.spawns.some((sp) => Math.hypot(sp.x - x, sp.z - z) < 40)) continue;
       this.boulder(x, z, s, color, seed + n);
       this.taken.push([x, z, s + 4]);
       placed++;
     }
+  }
+
+  // ---- cover
+
+  /** shipping container (material "crate"), `stack` high; `sit` rests it on the hills */
+  container(x: number, z: number, ry: number, color: number, stack = 1, sit = false) {
+    this.structure("crate", sit);
+    for (let i = 0; i < stack; i++) this.box(x, 3.5 + i * 7, z, 3.5, 3.5, 9, shadeColor(color, 1 - i * 0.1), ry + i * 0.15);
+  }
+
+  /** a ruined wall stub on the hills: two sections, the second broken lower */
+  stub(x: number, z: number, len: number, h: number, ry: number, color: number) {
+    this.structure("concrete", true);
+    const ax = Math.cos(ry);
+    const az = -Math.sin(ry);
+    this.box(x - ax * len / 4, h / 2, z - az * len / 4, len / 4, h / 2, 1.2, color, ry);
+    this.box(x + ax * len / 4, h * 0.3, z + az * len / 4, len / 4, h * 0.3, 1.2, shadeColor(color, 0.9), ry);
+    this.taken.push([x, z, len / 2 + 4]);
+  }
+
+  /** sparse field cover: wall stubs and lone containers on free, gentle ground within `where` */
+  cover(R: Relief, half: number, seed: number, count: number, color: number, crate: number, where: (x: number, z: number) => boolean) {
+    const r = rng(seed);
+    for (let n = 0, placed = 0; n < count * 30 && placed < count; n++) {
+      const x = (r() * 2 - 1) * (half - 30);
+      const z = (r() * 2 - 1) * (half - 30);
+      const ry = r() * Math.PI;
+      if (!where(x, z) || R.carve(x, z) > 0.3 || R.slope(x, z) > 0.35 || !this.free(x, z, 20)) continue;
+      if (this.spawns.some((sp) => Math.hypot(sp.x - x, sp.z - z) < 50)) continue;
+      if (r() < 0.65) this.stub(x, z, 16 + r() * 10, 9 + r() * 5, ry, color);
+      else {
+        this.container(x, z, ry, crate, 1, true);
+        this.taken.push([x, z, 12]);
+      }
+      placed++;
+    }
+  }
+
+  /** a depot with containers stacked around it */
+  outpost(cx: number, cz: number, w: number, d: number, levels: number, color: number, seed: number) {
+    this.building(cx, cz, w, d, levels, color, seed);
+    const r = rng(seed * 7919 + 1);
+    const rad = (Math.max(w, d) * CELL) / 2 + 24;
+    const crates = [0x9a5232, 0x4a6a8a, 0x5f7a4a, 0xb08a3a];
+    for (let i = 0; i < 4; i++) {
+      const a = (i + 0.25 + r() * 0.5) * (Math.PI / 2);
+      this.container(cx + Math.sin(a) * rad, cz + Math.cos(a) * rad, a + (r() < 0.5 ? 0 : Math.PI / 2) + (r() - 0.5) * 0.3, crates[(i + seed) % 4], r() < 0.45 ? 2 : 1);
+    }
+    this.taken.push([cx, cz, rad + 14]);
+  }
+
+  /** radio mast: a tall pier with a tilted dish on top */
+  mast(x: number, z: number, h: number, color: number) {
+    this.structure("concrete");
+    this.block(x, z, 2.5, h, 2.5, color);
+    this.box(x, h + 0.5, z, 9, 0.6, 7, shadeColor(color, 1.15), 0.7, 0.5);
+    this.taken.push([x, z, 14]);
+  }
+
+  /** boulders along the crest of each ridge */
+  outcrops(R: Relief, ridges: Ravine[], seed: number, step: number, color: number) {
+    const r = rng(seed);
+    for (const g of ridges)
+      for (let k = 0; k + 1 < g.pts.length; k++) {
+        const [ax, az] = g.pts[k];
+        const [bx, bz] = g.pts[k + 1];
+        const len = Math.hypot(bx - ax, bz - az);
+        for (let s = r() * step; s < len; s += step * (0.7 + r() * 0.6)) {
+          const x = ax + ((bx - ax) * s) / len + (r() - 0.5) * g.half * 0.6;
+          const z = az + ((bz - az) * s) / len + (r() - 0.5) * g.half * 0.6;
+          const size = 6 + r() * 6;
+          if (R.slope(x, z) > 0.9 || !this.free(x, z, size)) continue;
+          this.boulder(x, z, size, color, seed + Math.floor(s) + k * 1000);
+          this.taken.push([x, z, size + 2]);
+        }
+      }
   }
 }
 
@@ -278,36 +357,55 @@ function pick(b: Builder) {
   return { walls: b.walls, boxes: b.boxes, spawns: b.spawns };
 }
 
+const ss = (a: number, b: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** `n` spawns of one team, evenly spaced from `a` to `c` */
+function spawnLine(b: Builder, team: 0 | 1, a: [number, number], c: [number, number], n: number) {
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
+    const x = a[0] + (c[0] - a[0]) * t;
+    const z = a[1] + (c[1] - a[1]) * t;
+    b.spawns.push({ x, z, team });
+    b.taken.push([x, z, 14]);
+  }
+}
+
+/**
+ * Highlands. West: pinewood with an outpost each side of the ravine (close range). Centre: rolling hills,
+ * oak groves and two tall depots (mid range). East: two open meadows with sparse cover (long range).
+ */
 function highlands(): MapLayout {
-  const half = 210;
-  const hills = { height: 34, scale: 150, seed: 71 };
-  const ravines: Ravine[] = [{ pts: [[-165, -25], [-95, 15], [-20, -20], [60, 25], [165, 0]], half: 40, depth: 16 }];
-  const R = makeRelief({ half, hills, ravines });
+  const half = 400;
+  const hills = { height: 34, scale: 210, seed: 71 };
+  const ravines: Ravine[] = [{ pts: [[-350, -35], [-230, 15], [-110, -30], [0, 15], [120, -25], [240, 20], [350, -15]], half: 40, depth: 16 }];
+  const plains: Plain[] = [{ x: 270, z: 215, r: 110, k: 0.12 }, { x: 270, z: -215, r: 110, k: 0.12 }];
+  const R = makeRelief({ half, hills, ravines, plains });
   const b = new Builder();
   b.arenaWalls(half, 40, 0x59606a);
+  spawnLine(b, 0, [-280, -375], [280, -375], 8);
+  spawnLine(b, 1, [-280, 375], [280, 375], 8);
 
-  for (let i = 0; i < 6; i++) {
-    const x = -75 + i * 30;
-    b.spawns.push({ x, z: -195, team: 0 }, { x, z: 195, team: 1 });
-  }
-  for (const s of b.spawns) b.taken.push([s.x, s.z, 14]);
+  for (const t of [0.17, 0.5, 0.83]) b.bridge(ravines[0], R.along(0, t), 0x8d9096);
+  b.outpost(-265, -170, 5, 4, 3, 0xb9b2a0, 11);
+  b.outpost(-265, 175, 4, 5, 3, 0xb9b2a0, 12);
+  b.building(70, 165, 4, 4, 5, 0xa8a496, 13);
+  b.building(-70, -160, 4, 4, 5, 0xa8a496, 14);
 
-  // two bridges and a small outpost at each of them
-  b.bridge(ravines[0], R.along(0, 0.27), 0x8d9096);
-  b.bridge(ravines[0], R.along(0, 0.76), 0x8d9096);
-  b.building(-125, -110, 6, 5, 3, 0xb9b2a0, 11);
-  b.building(125, 110, 6, 5, 3, 0xb9b2a0, 12);
-  b.building(10, 105, 4, 4, 5, 0xa8a496, 13);
-
-  b.scatter(R, half, 300, 30, [5, 10], 0x7c8084);
+  const meadow = (x: number) => x > 150;
+  b.cover(R, half, 600, 14, 0x8d9096, 0x9a5232, meadow);
+  b.scatter(R, half, 300, 45, [5, 10], 0x7c8084);
   b.forest(R, half, {
     seed: 500,
-    thr: 0.44,
-    spacing: 15,
+    thr: 0.62,
+    spacing: 24,
     avoid: 45,
+    bias: (x) => 0.15 * ss(-110, -190, x) - 0.6 * ss(100, 160, x),
     tree: (x, z, r) => {
       const n = Math.floor(r() * 1e6);
-      if (r() < 0.7) b.pine(x, z, 24 + r() * 16, [0x2f5a34, 0x37653a, 0x2a5236][n % 3], n);
+      if (r() < (x < -120 ? 0.9 : 0.4)) b.pine(x, z, 24 + r() * 16, [0x2f5a34, 0x37653a, 0x2a5236][n % 3], n);
       else b.oak(x, z, 20 + r() * 8, [0x4f7a3c, 0x5a8442, 0x6b8a3a][n % 3], n);
       b.taken.push([x, z, 4]);
     },
@@ -325,49 +423,57 @@ function highlands(): MapLayout {
     rock: 0x6f7478,
     hills,
     ravines,
+    plains,
   };
 }
 
+/**
+ * Badlands. North: a maze of mesas (close range). Middle: desert with a depot each side of the canyon
+ * (mid range). South: two flat salt pans with dead trees and a few wall stubs (long range).
+ */
 function badlands(): MapLayout {
-  const half = 210;
-  const hills = { height: 42, scale: 190, seed: 913 };
-  const ravines: Ravine[] = [{ pts: [[-10, -165], [30, -80], [-20, 10], [25, 100], [0, 165]], half: 45, depth: 22 }];
-  const R = makeRelief({ half, hills, ravines });
+  const half = 400;
+  const hills = { height: 40, scale: 240, seed: 913 };
+  const ravines: Ravine[] = [{ pts: [[-15, -345], [35, -220], [-25, -90], [25, 40], [-30, 170], [15, 345]], half: 45, depth: 22 }];
+  const plains: Plain[] = [{ x: -200, z: -250, r: 120, k: 0.08 }, { x: 200, z: -250, r: 120, k: 0.08 }];
+  const R = makeRelief({ half, hills, ravines, plains });
   const b = new Builder();
   b.arenaWalls(half, 40, 0x7a5a44);
+  spawnLine(b, 0, [-375, -280], [-375, 280], 8);
+  spawnLine(b, 1, [375, -280], [375, 280], 8);
 
-  for (let i = 0; i < 6; i++) {
-    const z = -75 + i * 30;
-    b.spawns.push({ x: -195, z, team: 0 }, { x: 195, z, team: 1 });
-  }
-  for (const s of b.spawns) b.taken.push([s.x, s.z, 14]);
+  for (const t of [0.2, 0.5, 0.8]) b.bridge(ravines[0], R.along(0, t), 0x9a8a78);
+  b.outpost(-200, 30, 6, 5, 3, 0xc8b08a, 21);
+  b.outpost(200, -30, 6, 5, 3, 0xc8b08a, 22);
+  b.building(110, 120, 3, 3, 6, 0xb8a078, 23);
+  b.building(-110, -120, 3, 3, 6, 0xb8a078, 24);
 
-  b.bridge(ravines[0], R.along(0, 0.3), 0x9a8a78);
-  b.bridge(ravines[0], R.along(0, 0.72), 0x9a8a78);
-
-  // mesas: tall layered rock on flat pads, kept out of the ravine and away from the spawns
+  // mesas: tall layered rock on flat pads, crowded in the north, a few lone ones in the middle
   const r = rng(77);
   const mesaColors = [0xb5704a, 0x9c5b3b, 0xc98458];
-  for (let n = 0, placed = 0; n < 200 && placed < 9; n++) {
-    const x = (r() * 2 - 1) * (half - 60);
-    const z = (r() * 2 - 1) * (half - 40);
-    const w = 14 + r() * 10;
-    if (R.carve(x, z) > 0 || R.carve(x + w * 2, z) > 0 || R.carve(x - w * 2, z) > 0 || !b.free(x, z, w * 1.3 + 20)) continue;
-    if (b.spawns.some((s) => Math.hypot(s.x - x, s.z - z) < 70)) continue;
-    b.mesa(x, z, w, 26 + r() * 22, mesaColors[placed % 3], 900 + n);
-    placed++;
-  }
+  const mesas = (count: number, z0: number, z1: number) => {
+    for (let n = 0, placed = 0; n < 400 && placed < count; n++) {
+      const x = (r() * 2 - 1) * (half - 60);
+      const z = z0 + r() * (z1 - z0);
+      const w = 14 + r() * 10;
+      if (R.carve(x, z) > 0 || R.carve(x + w * 2, z) > 0 || R.carve(x - w * 2, z) > 0 || !b.free(x, z, w * 1.3 + 20)) continue;
+      if (b.spawns.some((s) => Math.hypot(s.x - x, s.z - z) < 70)) continue;
+      b.mesa(x, z, w, 26 + r() * 22, mesaColors[placed % 3], 900 + n);
+      placed++;
+    }
+  };
+  mesas(11, 120, half - 40);
+  mesas(3, -100, 100);
 
-  b.building(-120, 95, 6, 5, 3, 0xc8b08a, 21);
-  b.building(125, -90, 6, 5, 3, 0xc8b08a, 22);
-  b.building(95, 80, 3, 3, 6, 0xb8a078, 23);
-
-  b.scatter(R, half, 400, 36, [5, 11], 0x9a6a4c);
+  const pan = (_x: number, z: number) => z < -130;
+  b.cover(R, half, 700, 12, 0x9a8a78, 0x9a5232, pan);
+  b.scatter(R, half, 400, 45, [5, 11], 0x9a6a4c);
   b.forest(R, half, {
     seed: 800,
     thr: 0.6,
-    spacing: 20,
+    spacing: 24,
     avoid: 45,
+    bias: (_x, z) => -0.08 * ss(-100, -160, z),
     tree: (x, z, r) => {
       b.snag(x, z, 14 + r() * 12, Math.floor(r() * 1e6));
       b.taken.push([x, z, 4]);
@@ -386,10 +492,76 @@ function badlands(): MapLayout {
     rock: 0x8a5a3c,
     hills,
     ravines,
+    plains,
+  };
+}
+
+/**
+ * Tundra: a frozen, mostly open plain for long range. Teams start in opposite corners (SW, NE). Two broken
+ * rocky ridges run along each flank; a ruined radar station sits in the middle and a weather post in each
+ * of the other corners.
+ */
+function tundra(): MapLayout {
+  const half = 400;
+  const hills = { height: 16, scale: 280, seed: 4242 };
+  const ridges: Ravine[] = [
+    { pts: [[-335, 5], [-280, 50], [-220, 120]], half: 32, depth: 20 },
+    { pts: [[-165, 170], [-110, 215], [-55, 285]], half: 32, depth: 20 },
+    { pts: [[335, -5], [280, -50], [220, -120]], half: 32, depth: 20 },
+    { pts: [[165, -170], [110, -215], [55, -285]], half: 32, depth: 20 },
+  ];
+  const R = makeRelief({ half, hills, ravines: [], ridges });
+  const b = new Builder();
+  b.arenaWalls(half, 40, 0x6a7480);
+  spawnLine(b, 0, [-375, -110], [-110, -375], 8);
+  spawnLine(b, 1, [375, 110], [110, 375], 8);
+
+  // the station: three depots, a mast and containers, ringed by broken walls
+  const concrete = 0x9aa0a6;
+  b.building(0, 0, 5, 4, 4, concrete, 31);
+  b.building(-75, 50, 3, 4, 3, concrete, 32);
+  b.building(75, -50, 4, 3, 3, concrete, 33);
+  b.mast(-35, 30, 46, 0x8a9096);
+  b.container(-40, -45, 0.4, 0x9a5232, 2);
+  b.container(40, 45, 0.4 + Math.PI / 2, 0x4a6a8a);
+  b.container(-100, -15, 1.2, 0x5f7a4a);
+  b.container(100, 15, 1.2, 0xb08a3a, 2);
+  b.taken.push([0, 0, 120]);
+  b.outpost(-275, 275, 3, 3, 3, concrete, 34);
+  b.outpost(275, -275, 3, 3, 3, concrete, 35);
+
+  b.outcrops(R, ridges, 4300, 28, 0x7d858c);
+  b.cover(R, half, 900, 8, concrete, 0x9a5232, (x, z) => Math.hypot(x, z) < 190);
+  b.cover(R, half, 901, 10, concrete, 0x4a6a8a, (x, z) => Math.hypot(x, z) > 220);
+  b.scatter(R, half, 902, 30, [4, 9], 0x7d858c);
+  b.forest(R, half, {
+    seed: 950,
+    thr: 0.72,
+    spacing: 30,
+    avoid: 45,
+    tree: (x, z, r) => {
+      b.snag(x, z, 14 + r() * 10, Math.floor(r() * 1e6));
+      b.taken.push([x, z, 4]);
+    },
+  });
+
+  return {
+    id: "tundra",
+    name: "Tundra",
+    half,
+    ...pick(b),
+    sky: 0xc3d1de,
+    fog: 0xcfd9e2,
+    ground: 0xaab5a4,
+    dirt: 0x75695a,
+    rock: 0x6c737a,
+    hills,
+    ravines: [],
+    ridges,
   };
 }
 
 /** every layout, keyed by map id (bake input) */
 export function layouts(): MapLayout[] {
-  return [highlands(), badlands()];
+  return [highlands(), badlands(), tundra()];
 }

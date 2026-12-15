@@ -5,6 +5,8 @@
     "hp": 260,
     "speed": 34,
     "turn": 2.6,
+    "turretTurn": 2.4,
+    "pitch": [-10, 30],
     "half": [3, 1.6, 4.2],
     "weapon": "sling",
     "damageMul": 0.45,
@@ -13,9 +15,9 @@
     "range": 95,
     "hold": 50,
     "score": 40,
-    "scrap": 2,
     "weight": 5,
-    "color": "#9a8a5a"
+    "color": "#9a8a5a",
+    "model": "tank"
   },
   {
     "id": "tank",
@@ -23,6 +25,8 @@
     "hp": 1000,
     "speed": 19,
     "turn": 1.5,
+    "turretTurn": 1.4,
+    "pitch": [-8, 25],
     "half": [4.6, 2.4, 6.6],
     "weapon": "cooker",
     "damageMul": 0.6,
@@ -31,9 +35,36 @@
     "range": 125,
     "hold": 80,
     "score": 100,
-    "scrap": 4,
     "weight": 3,
-    "color": "#7d8466"
+    "color": "#7d8466",
+    "model": "tank"
+  },
+  {
+    "id": "hauler",
+    "name": "HAULER",
+    "hp": 500,
+    "speed": 16,
+    "turn": 1.4,
+    "half": [3.6, 2.4, 6],
+    "model": "hauler",
+    "hold": 0,
+    "score": 25,
+    "weight": 3,
+    "color": "#8a7f6a"
+  },
+  {
+    "id": "engineer",
+    "name": "ENGINEER",
+    "hp": 600,
+    "speed": 14,
+    "turn": 1.3,
+    "half": [3.6, 2.5, 6],
+    "model": "hauler",
+    "hold": 0,
+    "score": 45,
+    "weight": 2,
+    "drop": "heal",
+    "color": "#6a8a72"
   },
   {
     "id": "siege",
@@ -41,6 +72,8 @@
     "hp": 3000,
     "speed": 10,
     "turn": 0.9,
+    "turretTurn": 0.8,
+    "pitch": [-6, 20],
     "half": [6.6, 3.4, 9.2],
     "weapon": "pnch",
     "damageMul": 0.7,
@@ -49,8 +82,9 @@
     "range": 185,
     "hold": 130,
     "score": 300,
-    "scrap": 10,
     "weight": 1,
-    "color": "#6b6f78"
+    "color": "#6b6f78",
+    "model": "tank",
+    "max": 1
   }
 ]

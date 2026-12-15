@@ -25,7 +25,7 @@
 | `docs/combat.md` | `src/sim/HostSim.ts`, `src/sim/shots.ts` (`weaponAim`), `src/scenes/GameScene.ts` |
 | `docs/destruction.md` | `scripts/bake/*`, `src/content/maps.ts`, `src/content/relief.ts`, `src/content/world.ts`, `src/sim/physics.ts`, destruction in `src/sim/HostSim.ts`, `src/render/MapRender.ts`, `src/render/Debris.ts`, `data/destruction.json` |
 | `docs/netcode.md` | `src/net/*`, `src/content/rooms.ts`, `src/core/session.ts`, lag compensation in `HostSim.ts` |
-| `docs/ui-design.md` | `src/game/Hud.ts`, `src/style.css`, `src/ui/*` |
+| `docs/ui-design.md` | `src/game/Hud.ts`, `src/style.css`, `src/ui/*`, `src/core/profiler.ts` |
 
 Changing the wire format means changing `src/net/protocol.ts` and `src/net/codec.ts` together, and the Wire format section of `docs/netcode.md`.
 
@@ -33,7 +33,7 @@ Changing the wire format means changing `src/net/protocol.ts` and `src/net/codec
 
 - `npm run typecheck` / `npm run build` (typechecks, then builds). Run both before finishing.
 - `npm run bake` runs the map bake alone. You rarely need it: `dev` bakes on start and on every input change, `build` bakes first. Output goes to `src/generated/` (gitignored, never edit it). `typecheck` works without it.
-- `npm run dev` starts Vite. Add `?net=local` to test multiplayer between tabs without any network service. `/models.html` is the model viewer.
+- `npm run dev` starts Vite. Add `?net=local` to test multiplayer between tabs without any network service. `/models.html` is the model viewer. `?prof` (or `F3` in game) shows the profiler.
 - Throwaway scripts and test output go in the scratchpad, not in the repo.
 
 ## Conventions

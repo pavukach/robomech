@@ -4,6 +4,7 @@ import { GAME } from "../content/data";
 import { h } from "../core/dom";
 import { fires, weaponOrNull } from "../content/weapons";
 import { WState, type WeaponState } from "../sim/weaponState";
+import { level } from "./Tag";
 
 export interface ScoreRow {
   name: string;
@@ -20,10 +21,6 @@ export interface ScoreRow {
 const MOUNT_LABEL: Record<string, string> = { la: "LA", ra: "RA", ls: "LS", rs: "RS", ct: "CH" };
 
 type Cell = { box: HTMLElement; fill: HTMLElement; val: HTMLElement };
-
-function level(f: number): string {
-  return f <= 0 ? "dead" : f < 0.35 ? "crit" : f < 0.7 ? "warn" : "ok";
-}
 
 export class Hud {
   root: HTMLElement;
@@ -51,11 +48,9 @@ export class Hud {
   private boardEl = h("div", { class: "hud-board hidden" });
   private overlayEl = h("div", { class: "hud-overlay hidden" });
   tagsEl = h("div", { class: "hud-tags" });
+  /** damage numbers on the targets (src/game/Tag.ts), above the tags */
+  numsEl = h("div", { class: "hud-tags" });
   private weaponRows: { group: number; row: HTMLElement; pips: HTMLElement[]; bar: HTMLElement; ammo: HTMLElement; state: HTMLElement; dur: HTMLElement; stowed: boolean; passive: boolean }[] = [];
-  /** damage just dealt, summed over a short burst, shown at the cross */
-  private dmgEl = h("div", { class: "hud-dmg" });
-  private dmgAcc = 0;
-  private dmgTimer = 0;
   private msgTimer = 0;
   private hitTimer = 0;
   private lastLeg = NaN;
@@ -66,11 +61,11 @@ export class Hud {
       "div",
       { class: "hud" },
       this.tagsEl,
+      this.numsEl,
       this.vignette,
       this.reticle,
       this.dot,
       this.hitEl,
-      this.dmgEl,
       this.rangeEl,
       this.topEl,
       this.feedEl,
@@ -281,24 +276,10 @@ export class Hud {
     this.reticle.style.top = `${y}px`;
     this.rangeEl.style.left = `${x}px`;
     this.rangeEl.style.top = `${y + 24}px`;
-    this.dmgEl.style.left = `${x + 26}px`;
-    this.dmgEl.style.top = `${y - 8}px`;
   }
 
   setTop(html: string) {
     if (this.topEl.innerHTML !== html) this.topEl.innerHTML = html;
-  }
-
-  /** damage a hit just did, summed with the others in the same burst, so you can see you're landing shots */
-  damageDealt(dmg: number) {
-    this.dmgAcc = this.dmgTimer ? this.dmgAcc + dmg : dmg;
-    this.dmgEl.textContent = `+${Math.round(this.dmgAcc)}`;
-    this.dmgEl.classList.add("show");
-    clearTimeout(this.dmgTimer);
-    this.dmgTimer = window.setTimeout(() => {
-      this.dmgTimer = 0;
-      this.dmgEl.classList.remove("show");
-    }, 900);
   }
 
   hit(killed: boolean) {
@@ -369,7 +350,6 @@ export class Hud {
   dispose() {
     clearTimeout(this.msgTimer);
     clearTimeout(this.hitTimer);
-    clearTimeout(this.dmgTimer);
     this.root.remove();
   }
 }

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { GroundDef, MapDef } from "../content/world";
-import { fragment, outerGeometry, type Terrain, type GroundGeo, type PieceGeo } from "../sim/ground";
+import { outerGeometry, type Terrain, type GroundGeo, type PieceGeo } from "../sim/ground";
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 /** white hex grid on transparent, for the arena's force-field walls */
@@ -35,7 +35,7 @@ function forceFieldTexture(): THREE.CanvasTexture {
 /** raster cells per render sector: a chunk breaking rebuilds only its sector's mesh */
 const SECTOR = 20;
 
-/** vertex colours: grass on gentle slopes, bare rock where steep, lighter up high, a little different per chunk */
+/** vertex colours: grass on gentle slopes, bare rock where steep, lighter up high, a little different per cell */
 function colorize(g: GroundGeo, def: GroundDef, id: number): Float32Array {
   const [surface, wall, bed] = def.colors.map((c) => new THREE.Color(c));
   const out = new Float32Array(g.kind.length * 3);
@@ -75,17 +75,17 @@ class ShardRender {
     const outerMesh = this.mesh([outer], [colorize(outer, def, 1)]);
     outerMesh.castShadow = false;
     this.group.add(staticMesh, outerMesh);
-    const ns = Math.ceil(def.n / SECTOR);
     for (const { id, mesh, x, z, color } of map.pieces) {
-      if (dead.has(id)) continue;
-      const sector = Math.floor((z - def.z0) / def.cell / SECTOR) * ns + Math.floor((x - def.x0) / def.cell / SECTOR);
+      if (dead.has(id) && mesh) continue;
+      const sector = this.sector(x, z);
       if (mesh) {
         const rgb = new THREE.Color(color);
         const col = new Float32Array(mesh.pos.length);
         for (let i = 0; i < col.length; i += 3) rgb.toArray(col, i);
         this.chunks.set(id, { geo: mesh, col, sector });
       } else {
-        const geo = terrain.geometry(id);
+        const geo = terrain.geometry(id); // a broken cell: its bedrock floor, if any
+        if (!geo.idx.length) continue;
         this.chunks.set(id, { geo, col: colorize(geo, def, id), sector });
       }
       const sec = this.sectors.get(sector);
@@ -93,6 +93,11 @@ class ShardRender {
       else this.sectors.set(sector, { ids: [id], mesh: null });
     }
     for (const k of this.sectors.keys()) this.rebuild(k);
+  }
+
+  private sector(x: number, z: number) {
+    const def = this.map.ground;
+    return Math.floor((z - def.z0) / def.cell / SECTOR) * Math.ceil(def.n / SECTOR) + Math.floor((x - def.x0) / def.cell / SECTOR);
   }
 
   private mesh(geos: PieceGeo[], cols: Float32Array[]): THREE.Mesh {
@@ -139,30 +144,33 @@ class ShardRender {
     this.group.add(sec.mesh);
   }
 
-  remove(ids: number[], surfaces: Map<number, GroundGeo>): ColoredShard[] {
+  /** broken pieces leave; ground cells around them show what they covered. Returns the chunks to throw. */
+  remove(ids: number[], surfaces: Map<number, GroundGeo>, terrain: Terrain): ColoredShard[] {
     const dirty = new Set<number>();
     const debris: ColoredShard[] = [];
-    const broken = new Set(ids);
-    for (const id of new Set([...ids, ...surfaces.keys()])) {
+    for (const id of ids) {
       const piece = this.chunks.get(id);
       if (!piece) continue;
       dirty.add(piece.sector);
-      const next = surfaces.get(id);
-      if (next) {
-        const colors = colorize(next, this.map.ground, id);
-        if (broken.has(id)) {
-          const geo = fragment(piece.geo, next);
-          const col = new Float32Array(geo.pos.length);
-          col.set(piece.col);
-          col.set(colors, piece.col.length);
-          debris.push({ geo, col });
-        }
-        piece.geo = next;
-        piece.col = colors;
-      } else if (!this.map.pieces[id].ground) {
-        this.chunks.delete(id);
-        debris.push(piece);
+      this.chunks.delete(id);
+      if (!this.map.pieces[id].ground) debris.push(piece);
+      else {
+        const geo = terrain.solid(id);
+        debris.push({ geo, col: colorize(geo, this.map.ground, id) });
       }
+    }
+    for (const [id, geo] of surfaces) {
+      const p = this.map.pieces[id];
+      const sector = this.sector(p.x, p.z);
+      dirty.add(sector);
+      if (!geo.idx.length) {
+        this.chunks.delete(id);
+        continue;
+      }
+      this.chunks.set(id, { geo, col: colorize(geo, this.map.ground, id), sector });
+      const sec = this.sectors.get(sector);
+      if (!sec) this.sectors.set(sector, { ids: [id], mesh: null });
+      else if (!sec.ids.includes(id)) sec.ids.push(id);
     }
     for (const sector of dirty) this.rebuild(sector);
     return debris;
@@ -185,7 +193,7 @@ export class MapRender {
   constructor(
     public map: MapDef,
     destroyed: Iterable<number>,
-    terrain: Terrain,
+    private terrain: Terrain,
   ) {
     this.shards = new ShardRender(map, new Set(destroyed), terrain);
     this.group.add(this.shards.group);
@@ -225,7 +233,7 @@ export class MapRender {
   }
 
   remove(ids: number[], surfaces: Map<number, GroundGeo>) {
-    return this.shards.remove(ids, surfaces);
+    return this.shards.remove(ids, surfaces, this.terrain);
   }
 
   /** scroll the force field's hex pattern slowly upward */
@@ -246,13 +254,14 @@ export const SUN_OFFSET = new THREE.Vector3(150, 300, 100);
 
 export function addLights(scene: THREE.Scene, map: MapDef): THREE.DirectionalLight {
   scene.background = new THREE.Color(map.sky);
-  scene.fog = new THREE.Fog(map.fog, 200, map.half * 3);
+  // clear out to the longest weapon range, gone by the end of the decorative ground past the walls
+  scene.fog = new THREE.Fog(map.fog, 250, Math.max(800, map.half * 2.5));
   scene.add(new THREE.HemisphereLight(0xdde8ff, 0x3a3328, 1.1));
   const sun = new THREE.DirectionalLight(0xfff1dc, 2.2);
   sun.position.copy(SUN_OFFSET);
   sun.castShadow = true;
   sun.shadow.mapSize.set(4096, 4096);
-  const s = 170;
+  const s = 220;
   sun.shadow.camera.left = -s;
   sun.shadow.camera.right = s;
   sun.shadow.camera.top = s;

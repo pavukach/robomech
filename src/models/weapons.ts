@@ -3,12 +3,18 @@
  * z = len (the class barrel length, where shots spawn). `s` is the class scale for
  * cross-sections. Spec: docs/models.md.
  */
+import { GAME } from "../content/data";
 import type { MountClass, WeaponModel } from "../content/weapons";
 import type { Parts, V3 } from "./kit";
 
 export type WeaponSpec = (p: Parts, len: number, s: number) => void;
 
 export const CLASS_SCALE: Record<MountClass, number> = { light: 0.75, medium: 1, heavy: 1.35 };
+
+/** cross-section scale a model is built with: its class, times the weapon size factor. The shield plate is sized to its arm instead. */
+export function modelScale(model: WeaponModel, cls: MountClass): number {
+  return CLASS_SCALE[cls] * (model === "shield" ? 1 : GAME.weaponScale);
+}
 
 /** a straight barrel on the axis at height y, from z0 to z1 */
 const along = (x: number, y: number, z0: number, z1: number): [V3, V3] => [[x, y, z0], [x, y, z1]];

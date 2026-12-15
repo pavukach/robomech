@@ -1,5 +1,6 @@
-import { BARREL, type ChassisDef, type Component, type V3 } from "../content/mechs";
-import type { MountClass } from "../content/weapons";
+import { GAME } from "../content/data";
+import { BARREL, mountActive, type ChassisDef, type Component, type V3 } from "../content/mechs";
+import type { MountClass, WeaponDef } from "../content/weapons";
 
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
@@ -60,28 +61,103 @@ export function mountMuzzle(c: ChassisDef, mountIdx: number, pose: Pose): V3 {
   ];
 }
 
+/** pitch a local vector nose-up by `p` (rotation about +X: +Z toward +Y) */
+function pitchRotate(v: V3, p: number): V3 {
+  const c = Math.cos(p);
+  const s = Math.sin(p);
+  return [v[0], v[1] * c + v[2] * s, v[2] * c - v[1] * s];
+}
+
+/** where a weapon sits, torso-local: origin, nose-up pitch, and turn about its own up axis (applied before the pitch) */
+export interface WeaponPlace {
+  at: V3;
+  pitch: number;
+  turn: number;
+}
+
+/**
+ * Where the weapon on mount `i` sits at aim `aim` (rad). `stow`: 0 = out (at its hardpoint, aimed), 1 = at its
+ * stow pose (swap's inactive set: MountDef.stow), in between while the model animates. A torso weapon folds to its
+ * stow pose and stops aiming; an arm weapon moves in the arm's frame (pivot at its hardpoint), so it keeps pitching.
+ * Shared by the hit boxes and the model so they agree.
+ */
+export function weaponPlace(c: ChassisDef, i: number, aim: number, stow = 0): WeaponPlace {
+  const m = c.mounts[i];
+  const o = m.offset;
+  const s = m.stow;
+  if (!s || stow <= 0) return { at: [o[0], o[1], o[2]], pitch: aim, turn: 0 };
+  const rad = Math.PI / 180;
+  const pitch = (s.pitch ?? 0) * rad * stow;
+  const turn = (s.turn ?? 0) * rad * stow;
+  if (m.comp === "torso") {
+    // folds back first, then down, so it swings round the torso instead of through it
+    const kz = 1 - (1 - stow) ** 2;
+    const ky = stow * stow;
+    const at: V3 = [o[0] + (s.offset[0] - o[0]) * stow, o[1] + (s.offset[1] - o[1]) * ky, o[2] + (s.offset[2] - o[2]) * kz];
+    return { at, pitch: aim * (1 - stow) + pitch, turn };
+  }
+  const d: V3 = [(s.offset[0] - o[0]) * stow, (s.offset[1] - o[1]) * stow, (s.offset[2] - o[2]) * stow];
+  const r = pitchRotate(d, aim);
+  return { at: [o[0] + r[0], o[1] + r[1], o[2] + r[2]], pitch: aim + pitch, turn };
+}
+
+/** a weapon's hit box in its own frame: centre z and half length; from `back` behind the hardpoint to the muzzle (no barrel: as far in front) */
+function weaponSpan(def: WeaponDef): [number, number] {
+  const b = GAME.weaponBox[def.cls].back;
+  const front = def.kind === "hitscan" || def.kind === "projectile" ? BARREL[def.cls] : b;
+  return [(front - b) / 2, (front + b) / 2];
+}
+
 // ---------------------------------------------------------------------------
-// Hitboxes: yaw-oriented boxes per component, used by the host for hit tests.
+// Hitboxes: oriented boxes per component and per weapon, used by the host for hit tests.
 // ---------------------------------------------------------------------------
 
 export interface HitBox {
   comp: Component;
+  /** a weapon's own box: hits wear this mount's weapon (docs/combat.md#damage) */
+  mount?: number;
   cx: number;
   cy: number;
   cz: number;
   yaw: number;
+  /** nose-up tilt about the box's own X axis, after the yaw (weapon boxes) */
+  pitch?: number;
   h: V3;
 }
 
 /** a shield plate's hit box beside an arm: `out` metres outboard of the arm centre, half extents `half` */
 export type Cover = { out: number; half: V3 };
 
-export function hitBoxes(c: ChassisDef, p: Pose, out: HitBox[] = [], cover?: { larm?: Cover; rarm?: Cover }): HitBox[] {
+/**
+ * `gear`: per mount, the weapon that has a box of its own (online, not a shield: that is `cover`), or null.
+ * Stowed weapons (swap) have theirs where they are stowed.
+ */
+export function hitBoxes(
+  c: ChassisDef,
+  p: Pose,
+  out: HitBox[] = [],
+  cover?: { larm?: Cover; rarm?: Cover },
+  gear?: readonly (WeaponDef | null)[],
+): HitBox[] {
   const d = c.dims;
   out.length = 0;
-  if (c.ability?.id === "roll" && p.mode) {
-    // rolled into a ball on the ground: legs retracted, the body is all there is
-    out.push({ comp: "torso", cx: p.x, cy: p.y + d.torso[1], cz: p.z, yaw: p.torsoYaw, h: d.torso });
+  const rolled = c.ability?.id === "roll" && !!p.mode;
+  // rolled into a ball on the ground (torso pivot at the ball's centre): legs and weapons retracted, only the body is left
+  const ty = rolled ? d.torso[1] : d.torsoY;
+  gear?.forEach((def, i) => {
+    if (!def || def.kind === "shield" || rolled) return;
+    const m = c.mounts[i];
+    const box = GAME.weaponBox[m.cls];
+    const [zc, hz] = weaponSpan(def);
+    const pl = weaponPlace(c, i, p.pitch, c.ability?.id === "swap" && !mountActive(c, i, p.mode ?? 0) ? 1 : 0);
+    // the box's own turn is dropped: stow turns are half turns, which map a box onto itself
+    const t = Math.cos(pl.turn) < 0 ? -zc : zc;
+    const lc = pitchRotate([0, 0, t], pl.pitch);
+    const w = yawRotate([pl.at[0] + lc[0], pl.at[1] + lc[1], pl.at[2] + lc[2]], p.torsoYaw);
+    out.push({ comp: m.comp, mount: i, cx: p.x + w[0], cy: p.y + ty + w[1], cz: p.z + w[2], yaw: p.torsoYaw, pitch: pl.pitch, h: [box.half[0], box.half[1], hz] });
+  });
+  if (rolled) {
+    out.push({ comp: "torso", cx: p.x, cy: p.y + ty, cz: p.z, yaw: p.torsoYaw, h: d.torso });
     return out;
   }
   out.push({ comp: "legs", cx: p.x, cy: p.y + d.legBox[1], cz: p.z, yaw: p.legYaw, h: d.legBox });
@@ -99,7 +175,7 @@ export function hitBoxes(c: ChassisDef, p: Pose, out: HitBox[] = [], cover?: { l
   return out;
 }
 
-/** ray vs yaw-rotated box; returns distance or -1 */
+/** ray vs yaw (and pitch) rotated box; returns distance or -1 */
 export function rayBox(o: V3, dir: V3, b: HitBox, maxT: number): number {
   // transform into box space (inverse yaw)
   const c = Math.cos(-b.yaw);
@@ -107,8 +183,12 @@ export function rayBox(o: V3, dir: V3, b: HitBox, maxT: number): number {
   const px = o[0] - b.cx;
   const py = o[1] - b.cy;
   const pz = o[2] - b.cz;
-  const lo = [px * c + pz * s, py, -px * s + pz * c];
-  const ld = [dir[0] * c + dir[2] * s, dir[1], -dir[0] * s + dir[2] * c];
+  let lo: V3 = [px * c + pz * s, py, -px * s + pz * c];
+  let ld: V3 = [dir[0] * c + dir[2] * s, dir[1], -dir[0] * s + dir[2] * c];
+  if (b.pitch) {
+    lo = pitchRotate(lo, -b.pitch);
+    ld = pitchRotate(ld, -b.pitch);
+  }
   let tmin = 0;
   let tmax = maxT;
   for (let i = 0; i < 3; i++) {
@@ -134,7 +214,8 @@ export function pointBoxDist(p: V3, b: HitBox): number {
   const px = p[0] - b.cx;
   const py = p[1] - b.cy;
   const pz = p[2] - b.cz;
-  const l = [px * c + pz * s, py, -px * s + pz * c];
+  let l: V3 = [px * c + pz * s, py, -px * s + pz * c];
+  if (b.pitch) l = pitchRotate(l, -b.pitch);
   let d2 = 0;
   for (let i = 0; i < 3; i++) {
     const e = Math.max(0, Math.abs(l[i]) - b.h[i]);

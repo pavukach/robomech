@@ -1,7 +1,7 @@
 /**
  * Ground geometry, shared by physics (trimesh colliders) and rendering (merged meshes), so what you see is
- * exactly what you walk on. The ground is ONE continuous surface (heights on a raster, sampled smoothly)
- * partitioned into SHARDS: convex Voronoi polygons with edges at any angle, never squares. Crater edges share vertices.
+ * exactly what you walk on. The ground is a shell of 3D Voronoi cells over bedrock, following one continuous
+ * surface (heights on a raster, sampled smoothly). Rules: docs/destruction.md#terrain.
  */
 import type { GroundDef } from "../content/world";
 
@@ -68,132 +68,132 @@ class GeoBuilder {
   }
 }
 
-interface Vertex {
-  x: number;
-  y: number;
-  z: number;
-  owners: number[];
-  fixed: boolean;
+/** across a face: another cell (>= 0), or the surface, the bedrock under the shell, the arena edge */
+const TOP = -1, BOTTOM = -2, EDGE = -3;
+
+interface Face {
+  l: number;
+  v: number[];
 }
 
-/** A fan starts with its centre, followed by its rim. Rim vertices belong to every incident fan. */
 function topology(g: GroundDef) {
-  const vertices: Vertex[] = [];
-  const corners = new Map<string, number>();
-  const fans = new Map<number, number[]>();
-  const perimeter: number[][] = [];
-  function vertex(x: number, z: number) {
-    return vertices.push({ x, z, y: heightAt(g, x, z), owners: [], fixed: false }) - 1;
-  }
-  g.polys.forEach((poly, i) => {
-    const id = g.ids[i];
-    const rim: number[] = [];
-    let cx = 0, cz = 0;
-    for (let k = 0; k < poly.length; k += 2) {
-      const x = poly[k], z = poly[k + 1];
-      cx += x;
-      cz += z;
-      const key = `${x},${z}`;
-      let v = corners.get(key);
-      if (v === undefined) corners.set(key, v = vertex(x, z));
-      rim.push(v);
-    }
-    const fan = [vertex(cx / rim.length, cz / rim.length), ...rim];
-    if (id < 0) perimeter.push(fan);
-    else fans.set(id, fan);
-    for (const v of fan) {
-      if (id < 0) vertices[v].fixed = true;
-      else vertices[v].owners.push(id);
-    }
+  const cells: Face[][] = g.cells.map((packed) => {
+    const faces: Face[] = [];
+    for (let k = 0; k < packed.length; k += 2 + packed[k + 1]) faces.push({ l: packed[k], v: Array.from(packed.subarray(k + 2, k + 2 + packed[k + 1])) });
+    return faces;
   });
-  return { vertices, fans, perimeter };
+  const cellOf = new Map<number, number>();
+  g.ids.forEach((id, c) => id >= 0 && cellOf.set(id, c));
+  return { cells, cellOf };
 }
 
 const cache = new WeakMap<GroundDef, ReturnType<typeof topology>>();
 
-/** Topology is shared by worlds; excavation is private to each match and replica. */
+/**
+ * The ground shell: 3D Voronoi cells (convex in terrain-following space, mapped onto the relief here). A broken
+ * cell is gone; its standing neighbours then show the faces it covered, so pits, caves and overhangs are real.
+ * A face between two standing cells is never built, so the mesh is about as light as a surface.
+ * Topology is shared by worlds; what is gone is private to each match and replica.
+ */
 export class Terrain {
   private mesh: ReturnType<typeof topology>;
-  readonly cuts: Map<number, number>;
+  private gone = new Set<number>();
 
-  constructor(private g: GroundDef, cuts: [number, number][] = []) {
+  constructor(private g: GroundDef, destroyed: Iterable<number> = []) {
     this.mesh = cache.get(g) ?? topology(g);
     cache.set(g, this.mesh);
-    this.cuts = new Map(cuts);
-  }
-
-  excavated(id: number) {
-    const fan = this.mesh.fans.get(id);
-    return fan && this.cuts.has(fan[0]);
-  }
-
-  /** Accumulate a single impact before moving vertices. Overlapping shards never multiply the cut. */
-  carve(id: number, x: number, z: number, strength: number, pending: Map<number, number>) {
-    const { crater, bedrock } = this.g;
-    const depth = Math.min(crater.maxDepth, crater.depth * Math.sqrt(strength));
-    const radius = crater.radius * Math.sqrt(depth / crater.depth);
-    let changed = false;
-    for (const v of this.mesh.fans.get(id)!) {
-      const p = this.mesh.vertices[v];
-      if (p.fixed) continue;
-      const d = Math.hypot(p.x - x, p.z - z) / radius;
-      const old = this.cuts.get(v) ?? 0;
-      const next = Math.min(Math.ceil((p.y - bedrock) * 100), old + Math.round(100 * depth / (1 + d * d)));
-      if (next <= old) continue;
-      changed = true;
-      pending.set(v, Math.max(next, pending.get(v) ?? 0));
+    for (const id of destroyed) {
+      const c = this.mesh.cellOf.get(id);
+      if (c !== undefined) this.gone.add(c);
     }
-    return changed;
   }
 
-  apply(cuts: [number, number][]) {
+  private standing(c: number) {
+    return this.g.ids[c] < 0 || !this.gone.has(c);
+  }
+
+  /** break ground cells; returns the ground pieces whose shape changed: the broken ones and their standing neighbours */
+  remove(ids: Iterable<number>): Set<number> {
     const dirty = new Set<number>();
-    for (const [v, depth] of cuts) {
-      if (depth <= (this.cuts.get(v) ?? 0)) continue;
-      this.cuts.set(v, depth);
-      for (const id of this.mesh.vertices[v].owners) dirty.add(id);
+    for (const id of ids) {
+      const c = this.mesh.cellOf.get(id);
+      if (c === undefined || this.gone.has(c)) continue;
+      this.gone.add(c);
+      dirty.add(id);
+      for (const f of this.mesh.cells[c]) if (f.l >= 0 && this.g.ids[f.l] >= 0 && !this.gone.has(f.l)) dirty.add(this.g.ids[f.l]);
     }
     return dirty;
   }
 
-  private fan(b: GeoBuilder, ids: number[]) {
-    const points = ids.map(v => {
-      const { x, y, z } = this.mesh.vertices[v];
-      return [x, Math.max(this.g.bedrock, y - (this.cuts.get(v) ?? 0) / 100), z];
-    });
-    const c = points[0];
-    for (let i = 1; i < ids.length; i++) {
-      const j = i + 1 === ids.length ? 1 : i + 1;
-      const a = points[i], d = points[j];
-      const ux = a[0] - c[0], uy = a[1] - c[1], uz = a[2] - c[2];
-      const vx = d[0] - c[0], vy = d[1] - c[1], vz = d[2] - c[2];
-      const slope = Math.hypot(uy * vz - uz * vy, ux * vy - uy * vx) / Math.max(1e-6, Math.abs(uz * vx - ux * vz));
-      const bare = this.cuts.has(ids[0]) || this.cuts.has(ids[i]) || this.cuts.has(ids[j]);
-      const floor = Math.max(c[1], a[1], d[1]) <= this.g.bedrock;
-      b.tri([c, a, d], floor ? 2 : bare ? 1 : 0, [0, 1, 0], slope);
+  private point(v: number) {
+    const x = this.g.v[v * 3], z = this.g.v[v * 3 + 1];
+    return [x, heightAt(this.g, x, z) + this.g.v[v * 3 + 2], z];
+  }
+
+  /** faces of cell `c`, fanned around their centre (which follows the relief), wound to face along `out` */
+  private faces(b: GeoBuilder, c: number, pick: (f: Face) => boolean, floor = false) {
+    const all = this.mesh.cells[c];
+    let mx = 0, my = 0, mz = 0, mn = 0;
+    for (const f of all)
+      for (const v of f.v) {
+        const p = this.point(v);
+        mx += p[0];
+        my += p[1];
+        mz += p[2];
+        mn++;
+      }
+    mx /= mn;
+    my /= mn;
+    mz /= mn;
+    for (const f of all) {
+      if (!pick(f)) continue;
+      const pts = f.v.map((v) => this.point(v));
+      let cx = 0, cz = 0, cd = 0;
+      for (const v of f.v) {
+        cx += this.g.v[v * 3];
+        cz += this.g.v[v * 3 + 1];
+        cd += this.g.v[v * 3 + 2];
+      }
+      cx /= f.v.length;
+      cz /= f.v.length;
+      cd /= f.v.length;
+      const centre = [cx, heightAt(this.g, cx, cz) + cd, cz];
+      const kind = f.l === TOP ? 0 : floor ? 2 : 1;
+      const want: [number, number, number] = f.l === TOP || floor ? [0, 1, 0] : f.l === BOTTOM ? [0, -1, 0] : [centre[0] - mx, centre[1] - my, centre[2] - mz];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], d = pts[(i + 1) % pts.length];
+        const ux = a[0] - centre[0], uy = a[1] - centre[1], uz = a[2] - centre[2];
+        const vx = d[0] - centre[0], vy = d[1] - centre[1], vz = d[2] - centre[2];
+        const slope = Math.hypot(uy * vz - uz * vy, ux * vy - uy * vx) / Math.max(1e-6, Math.abs(uz * vx - ux * vz));
+        b.tri([centre, a, d], kind, want, slope);
+      }
     }
   }
 
+  /**
+   * What is built for a piece: a standing cell's exposed faces, or, once it is gone, the bedrock floor it rested on
+   * (if any). No id: the fixed perimeter cells.
+   */
   geometry(id?: number) {
     const b = new GeoBuilder();
-    if (id === undefined) for (const fan of this.mesh.perimeter) this.fan(b, fan);
-    else this.fan(b, this.mesh.fans.get(id)!);
+    if (id === undefined) {
+      this.g.ids.forEach((pid, c) => {
+        if (pid < 0) this.faces(b, c, (f) => f.l !== BOTTOM && (f.l < 0 || this.g.ids[f.l] >= 0));
+      });
+      return b.build();
+    }
+    const c = this.mesh.cellOf.get(id)!;
+    if (this.gone.has(c)) this.faces(b, c, (f) => f.l === BOTTOM, true);
+    else this.faces(b, c, (f) => f.l === TOP || f.l === EDGE || (f.l >= 0 && !this.standing(f.l)));
     return b.build();
   }
-}
 
-/** Close the volume between matching surface fans. Triangles store centre, corner, next corner. */
-export function fragment(before: PieceGeo, after: GroundGeo): PieceGeo {
-  const pos = new Float32Array(before.pos.length * 2);
-  pos.set(before.pos);
-  pos.set(after.pos, before.pos.length);
-  const n = before.pos.length / 3;
-  const idx = [...before.idx];
-  for (let i = 0; i < n; i += 3) {
-    const a = before.idx[i + 1], b = before.idx[i + 2];
-    idx.push(i + n, b + n, a + n, a, a + n, b, b, a + n, b + n);
+  /** the whole closed cell, as it stood: the chunk a break throws (cosmetic) */
+  solid(id: number): GroundGeo {
+    const b = new GeoBuilder();
+    this.faces(b, this.mesh.cellOf.get(id)!, () => true);
+    return b.build();
   }
-  return { pos, idx: Uint32Array.from(idx) };
 }
 
 /** the far ground out to the fog line: decorative only (the arena walls keep everyone inside) */

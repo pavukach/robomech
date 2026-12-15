@@ -5,7 +5,13 @@
   "slowMul": 0.5,
   "mechScale": 2.5,
   "gravity": 75,
-  "barrel": { "light": 3, "medium": 4, "heavy": 5.75 },
+  "barrel": { "light": 4.2, "medium": 5.6, "heavy": 8 },
+  "weaponScale": 1.4,
+  "weaponBox": {
+    "light": { "half": [0.7, 0.8], "back": 1.6 },
+    "medium": { "half": [1.2, 1.1], "back": 2 },
+    "heavy": { "half": [1.9, 1.7], "back": 2.8 }
+  },
   "pitchDeg": { "min": -35, "max": 45 },
   "converge": { "fullDeg": 3, "noneDeg": 10, "minDist": 10 },
   "rewindMaxTicks": 36

@@ -18,7 +18,7 @@ export interface PublicRoom {
 export const PUBLIC_ROOMS: PublicRoom[] = [
   { code: "PUB-ALPHA", name: "Alpha", mode: "raid", map: "highlands" },
   { code: "PUB-BRAVO", name: "Bravo", mode: "raid", map: "badlands" },
-  { code: "PUB-CHARLIE", name: "Charlie", mode: "raid", map: "highlands" },
+  { code: "PUB-CHARLIE", name: "Charlie", mode: "raid", map: "tundra" },
   { code: "PUB-DELTA", name: "Delta", mode: "raid", map: "badlands" },
 ];
 

@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CHASSIS, chassis, MECH_SCALE as K } from "../content/mechs";
+import { GAME } from "../content/data";
 import { WEAPONS, weaponsForClass, type MountClass } from "../content/weapons";
 import { MechModel, PLAYER_COLORS, WeaponModel } from "../render/MechModel";
 import { Showroom } from "../render/Showroom";
@@ -54,23 +55,23 @@ if (show === "weapons") {
     const list = WEAPONS.filter((w) => w.cls === cls);
     list.forEach((w, i) => {
       const m = new WeaponModel(w);
-      m.root.position.set((i - 2.5) * 4, 1 + (2 - row) * 1.8, 0);
+      m.root.position.set((i - 2.5) * 4 * GAME.weaponScale, 1 + (2 - row) * 1.8 * GAME.weaponScale, 0);
       m.root.rotation.y = Math.PI / 2 + yaw;
       room.stage.add(m.root);
     });
   });
   label.textContent = classes.map((c) => `${c}: ${WEAPONS.filter((w) => w.cls === c).map((w) => w.name).join(", ")}`).reverse().join("\n");
-  size = 13;
-  centreY = 2.8;
+  size = 13 * GAME.weaponScale;
+  centreY = 1 + 1.8 * GAME.weaponScale;
 } else if (show === "npcs") {
   NPCS.forEach((n, i) => {
-    const g = npcGroup(n, i === 0);
-    g.position.set((i - 1) * 22, 0, 0);
+    const g = npcGroup(n, i === 0, -0.5, 0.15);
+    g.position.set((i - (NPCS.length - 1) / 2) * 22, 0, 0);
     g.rotation.y = 0.6 + yaw;
     room.stage.add(g);
   });
-  label.textContent = NPCS.map((n) => `${n.name}: ${n.weapon}, ${n.hp} hp`).join("\n");
-  size = 22;
+  label.textContent = NPCS.map((n) => `${n.name}: ${n.weapon ?? "unarmed"}, ${n.hp} hp`).join("\n");
+  size = 22 * Math.max(1, NPCS.length / 3);
   centreY = 6;
 } else {
   const ids = show === "mechs" ? CHASSIS.map((c) => c.id) : [show];

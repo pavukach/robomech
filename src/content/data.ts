@@ -19,6 +19,10 @@ export interface GameData {
   gravity: number;
   /** barrel length (muzzle distance) per weapon class */
   barrel: { light: number; medium: number; heavy: number };
+  /** weapon models' cross-sections are drawn this much bigger than their class scale (docs/models.md#fit-rules) */
+  weaponScale: number;
+  /** weapon hit box per class: half width and height (m), and how far it reaches behind the hardpoint; the front is the muzzle (docs/combat.md#damage) */
+  weaponBox: Record<"light" | "medium" | "heavy", { half: number[]; back: number }>;
   pitchDeg: { min: number; max: number };
   /** shots converge on the aim point while the torso is within fullDeg of the camera, not at all beyond noneDeg */
   converge: { fullDeg: number; noneDeg: number; minDist: number };
@@ -34,13 +38,14 @@ export interface DestructionData {
   /** HP of one piece, by material; `pieceMax` overrides the default piece size for that material */
   materials: Record<string, { hp: number; pieceMax?: number }>;
   terrain: {
-    /** ground chunk size (m): the average spacing of the irregular fracture regions */
+    /** ground cell size across (m): the horizontal spacing of the 3D Voronoi sites */
     tile: number;
     /** raster cell (m) the ground surface is sampled on */
     cell: number;
-    crater: { depth: number; maxDepth: number; radius: number };
-    /** the one flat elevation (m) of the bedrock under everything: below the deepest ravine, so any hill can be dug down to it */
-    bedrock: number;
+    /** depth (m) of the breakable ground shell over the bedrock */
+    shell: number;
+    /** cells stacked through the shell */
+    layers: number;
     /** decorative ground extends this far (m) past the arena walls, out to the fog line */
     margin: number;
     /** raster cell (m) of that far ground */
@@ -54,8 +59,10 @@ export interface DestructionData {
   };
   /** a hit on a piece also wears its neighbours by `amount × min(max, amount / ref)`: the more damage per shot, the bigger the share (it never reduces what the hit shard takes) */
   bleed: { ref: number; max: number };
-  /** client-only fragments: lifetime and fade (s), cap, burst speed (m/s), explosion push (m/s) */
-  debris: { life: number; fade: number; max: number; speed: number; push: number };
+  /** ground damage is compressed: the wear a hit puts on a ground shard is \`ref × (amount / ref)^exp\`, so a weak weapon digs almost as well as a strong one (exp 1 = no compression) */
+  terrainDamage: { ref: number; exp: number };
+  /** client-only fragments: longest lifetime (s; they go sooner, once under the ground), cap, burst speed (m/s), explosion push (m/s), the small shove every new fragment gets (m/s) */
+  debris: { life: number; max: number; speed: number; push: number; kick: number };
 }
 
 export const DESTRUCTION: DestructionData = destructionJson;

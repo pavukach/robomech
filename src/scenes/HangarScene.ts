@@ -6,17 +6,17 @@ import { GAME } from "../content/data";
 import { CHASSIS, chassis } from "../content/mechs";
 import { fires, weapon, weaponOrNull, weaponsForClass } from "../content/weapons";
 import { sanitizeLoadout, weaponFits, type Loadout } from "../content/loadout";
-import { MechModel, PLAYER_COLORS, WeaponModel } from "../render/MechModel";
+import { WeaponModel } from "../render/MechModel";
 import { Showroom } from "../render/Showroom";
 import { Spinner } from "../render/Spinner";
 import { CarouselOverlay, type Showpiece } from "../ui/Carousel";
 import { CHASSIS_STATS, chassisItem, WEAPON_STATS, weaponItem } from "../ui/statDefs";
 import { damageCurve } from "../ui/damageCurve";
-import { mechPiece, presetItems, PRESET_STATS } from "../ui/presets";
+import { mechPiece, PresetRail } from "../ui/presets";
 
 function weaponPiece(id: string): Showpiece {
   const m = new WeaponModel(weapon(id));
-  m.root.scale.setScalar(2.2);
+  m.root.scale.setScalar(2.2 / GAME.weaponScale); // framed as before weapons grew
   return {
     root: m.root,
     size: 4.2,
@@ -28,10 +28,8 @@ function weaponPiece(id: string): Showpiece {
 
 export class HangarScene implements Scene {
   private room = new Showroom();
-  private model: MechModel | null = null;
-  private modelKey = "";
+  private rail: PresetRail;
   private spinner: Spinner;
-  private left = h("div", { class: "col hangar-left" });
   private right = h("div", { class: "col hangar-right" });
   private root = h("div", { class: "screen hangar" });
   private carousel: CarouselOverlay<string> | null = null;
@@ -41,10 +39,13 @@ export class HangarScene implements Scene {
     private returnTo: "title" | "lobby" = "title",
   ) {
     this.spinner = new Spinner(app.renderer.domElement);
+    // the presets are always there: the selected one in the middle, its neighbours beside it
+    this.rail = new PresetRail(() => this.render());
+    this.room.stage.add(this.rail.group);
   }
 
   enter() {
-    this.root.append(h("div", { class: "topbar" }, h("h1", null, "Hangar"), h("button", { class: "btn", onclick: () => this.back() }, "Back")), this.left, this.right);
+    this.root.append(h("div", { class: "topbar" }, h("h1", null, "Hangar"), h("button", { class: "btn", onclick: () => this.back() }, "Back")), this.right, this.rail.el);
     this.app.ui.append(this.root);
     this.render();
   }
@@ -52,15 +53,6 @@ export class HangarScene implements Scene {
   private render() {
     const lo = currentLoadout();
     const c = chassis(lo.chassis);
-
-    this.left.replaceChildren(
-      h(
-        "div",
-        { class: "panel" },
-        h("div", { class: "label" }, "Preset"),
-        h("div", { class: "mech-row" }, h("b", null, `${settings.selectedSlot + 1} · ${c.name}`), h("button", { class: "btn", onclick: () => this.pickPreset() }, "Change")),
-      ),
-    );
 
     this.right.replaceChildren(
       h(
@@ -99,40 +91,24 @@ export class HangarScene implements Scene {
         }),
       ),
     );
-    this.setModel(lo);
   }
 
   private openCarousel(o: ConstructorParameters<typeof CarouselOverlay<string>>[1]) {
     this.carousel?.close();
+    this.rail.keys = false;
     this.root.classList.add("hidden");
     this.carousel = new CarouselOverlay(this.app.ui, {
       ...o,
       onPick: (v) => {
         this.carousel = null;
+        this.rail.keys = true;
         this.root.classList.remove("hidden");
         o.onPick(v);
       },
       onClose: () => {
         this.carousel = null;
+        this.rail.keys = true;
         this.root.classList.remove("hidden");
-      },
-    });
-  }
-
-  /** presets are chosen like everything else here: a carousel with the mech on show */
-  private pickPreset() {
-    const items = presetItems();
-    this.openCarousel({
-      title: "Preset",
-      items,
-      index: settings.selectedSlot,
-      equipped: items[settings.selectedSlot],
-      stats: PRESET_STATS,
-      build: (i) => mechPiece(settings.slots[Number(i)]),
-      onPick: (i) => {
-        settings.selectedSlot = Number(i);
-        saveSettings();
-        this.render();
       },
     });
   }
@@ -176,16 +152,8 @@ export class HangarScene implements Scene {
   private commit(lo: Loadout) {
     settings.slots[settings.selectedSlot] = sanitizeLoadout(lo);
     saveSettings();
+    this.rail.refresh();
     this.render();
-  }
-
-  private setModel(lo: Loadout) {
-    const key = JSON.stringify(lo);
-    if (key === this.modelKey && this.model) return;
-    this.modelKey = key;
-    this.model?.dispose();
-    this.model = new MechModel(chassis(lo.chassis), lo, PLAYER_COLORS[0]);
-    this.room.stage.add(this.model.root);
   }
 
   private async back() {
@@ -207,13 +175,16 @@ export class HangarScene implements Scene {
       return;
     }
     this.spinner.update(dt);
-    const c = chassis(currentLoadout().chassis);
+    const sz = this.rail.size;
     const cam = this.room.camera;
-    const d = c.dims.height * 2.8 + 7;
-    cam.position.set(0, c.dims.height * 1.0, d);
-    cam.lookAt(0, c.dims.height * 0.55, 0);
-    const y = this.spinner.yaw;
-    this.model?.update({ x: 0, y: 0, z: 0, legYaw: y, torsoYaw: y, pitch: 0 }, 0, dt);
+    const d = sz * 3.1 + 7;
+    cam.position.set(0, sz * 1.0, d);
+    cam.lookAt(0, sz * 0.55, 0);
+    // the selected mech stands in the middle of the podium; the hardpoint panel covers the right, so the
+    // picture is moved left until the podium is centred in the clear part of the screen
+    const panel = this.right.getBoundingClientRect();
+    this.room.setShiftX(panel.width ? (this.app.width - panel.left) / 2 : 0);
+    this.rail.update(dt, this.spinner.yaw);
     this.app.renderer.render(this.room.scene, cam);
   }
 
@@ -224,7 +195,7 @@ export class HangarScene implements Scene {
   exit() {
     this.carousel?.close();
     this.spinner.dispose();
-    this.model?.dispose();
+    this.rail.dispose();
     this.room.dispose();
   }
 }

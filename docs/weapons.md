@@ -27,7 +27,7 @@ Not everything on a hardpoint shoots. These are meant as **additions**: a good l
 | Medium | **LDR-M** | Passive: faster reloads and recharges. |
 | Heavy | **SH-HD** | **Barrier**: no fire. A bubble round the mech; incoming damage drains its ammo first, which is its hit points. It recharges after a pause without hits, and running dry overheats it for a long reload. |
 
-Passives work while the weapon is online (durability above zero) and out (not stowed or retracted); several of the same stack, and armour is capped. Support weapons never take part in fire groups. Slow and mark are applied by the host; the slow is part of the movement state so prediction stays exact. Support weapons are exempt from the DPS balance rules below: they trade damage for an effect.
+Passives work while the weapon is online (durability above zero) and out (not stowed, not retracted into a ball); several of the same stack, and armour is capped. Support weapons never take part in fire groups. Slow and mark are applied by the host; the slow is part of the movement state so prediction stays exact. Support weapons are exempt from the DPS balance rules below: they trade damage for an effect.
 
 Bigger class means more damage, more durability and a bigger model.
 
@@ -46,6 +46,8 @@ Bigger class means more damage, more durability and a bigger model.
 
 Multiplier by travelled distance: an optional ramp up from close range, full up to the **optimal** distance, then linear falloff to a floor at **max range**, where the shot ends. Special shapes: floor of 100 % is *no falloff*; optimal = max with floor 0 is a *hard cutoff*. The hangar chart draws exactly this.
 
+**Impacts teach range:** a shot that reaches max range ends with no impact (a tracer fades out towards its end, a projectile vanishes); one that lands shows an impact sized and brightened by this multiplier, so full-damage hits read big and falloff hits small and dim. Splash explosions scale the same way; NPC and kill explosions don't.
+
 ### Other
 
 - Projectile damage uses distance travelled, not distance to the shooter. Splash damages nearby targets, fading with distance.
@@ -62,7 +64,7 @@ Every weapon belongs to any number of the **5 fire groups**, set in the Hangar (
 - **LMB fires the active group, RMB fires every weapon regardless of group.**
 - A setting **swaps the buttons** (LMB all, RMB active group).
 
-This makes a loadout's groups presets to switch between (e.g. a close-range set and a long-range set on the same mech), not an on/off toggle per weapon. Default assignment: arms in group 1, shoulders and chest in group 2, one group each.
+This makes a loadout's groups presets to switch between (e.g. a close-range set and a long-range set on the same mech), not an on/off toggle per weapon. Default assignment: every weapon in group 1; split them in the Hangar.
 
 ## Balance
 
@@ -84,8 +86,9 @@ Knobs: weapon damage in `data/weapons.json`, mech HP in `data/mechs.json`.
 
 - The roster replaced an older one (Autocannon, Rocket Pod, Plasma Caster, Railgun, Missile Salvo, Flak). Saved loadouts with removed ids fall back to the first weapon of that class.
 - **Single shot** = clip of 1 with a reload after every shot. Burst fires one rocket at a time while held, then reloads the whole clip when empty or on manual reload. Its damage falls gradually beyond optimal range.
-- **Vulkan-H is a single-shot weapon like Pnch, with a very short reload** (0.12 s), and shows it. It is the dps end of the heavy class.
+- **Vulkan-H is a single-shot weapon like Pnch, with a very short reload** (0.03 s), and shows it. It is the dps end of the heavy class. It fires twice as fast as it once did with proportionally less damage per shot, so its dps is about the same.
 - Seer is the old Laser's rapid-recharge fire; the new Laser is the single-shot beam.
 - **"Increase weapon speeds"** was read as projectile speed (spread was not touched). Every projectile weapon got faster, keeping Sling the slowest and Pnch-R the fastest.
 - **Vulkans** lost damage until their sustained DPS matched their range peers (Cooker, Burst, Pnch-S); Pnch was raised and Cooker lowered slightly so same-range medium weapons sit close together. Salvo stays a short-range burst weapon.
 - Damage was raised across the board by one common factor to meet balance rule 2, instead of tuning each weapon.
+- **Impact feedback is cosmetic and client-side:** own shots use the local ray, other pilots' tracers the end point the host sends (an end within a couple of metres of max range counts as ran out, since the muzzle is drawn from the interpolated pose). Terrain and structure hits show an impact too: the point is to see whether the weapon reaches.

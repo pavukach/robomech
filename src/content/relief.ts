@@ -11,12 +11,23 @@ export interface Ravine {
   depth: number;
 }
 
+/** an open field: within `r` of the centre the hills keep only fraction `k` of their height, fading back over `r / 2` */
+export interface Plain {
+  x: number;
+  z: number;
+  r: number;
+  k: number;
+}
+
 export interface ReliefDef {
   /** playable half-extent; ground outside the walls rises higher */
   half: number;
   /** hill height (m), feature size (m), noise seed */
   hills: { height: number; scale: number; seed: number };
   ravines: Ravine[];
+  plains?: Plain[];
+  /** raised rocky crests: same shape as a ravine, `depth` is the crest height */
+  ridges?: Ravine[];
 }
 
 export function valueNoise(seed: number) {
@@ -113,14 +124,10 @@ export function makeRelief(d: ReliefDef): Relief {
     }
     return f / 0.9915; // 0.6 + 0.27 + 0.1215
   };
-  const hills = (x: number, z: number) => {
-    const f = Math.max(0, Math.min(1, (fbm(x, z) - 0.3) / 0.42));
-    const outside = Math.max(Math.abs(x), Math.abs(z)) > d.half + 2 ? 1.6 : 1;
-    return d.hills.height * outside * f * f * (3 - 2 * f);
-  };
-  const carve = (x: number, z: number) => {
+  /** highest smoothstep profile of a set of polylines at a point */
+  const profile = (lines: Ravine[], x: number, z: number) => {
     let c = 0;
-    for (const r of d.ravines) {
+    for (const r of lines) {
       let m = Infinity;
       for (let i = 0; i + 1 < r.pts.length; i++) m = Math.min(m, segDist(x, z, r.pts[i][0], r.pts[i][1], r.pts[i + 1][0], r.pts[i + 1][1]));
       const t = Math.max(0, 1 - m / r.half);
@@ -128,6 +135,21 @@ export function makeRelief(d: ReliefDef): Relief {
     }
     return c;
   };
+  const plain = (x: number, z: number) => {
+    let k = 1;
+    for (const p of d.plains ?? []) {
+      const t = Math.max(0, Math.min(1, (Math.hypot(x - p.x, z - p.z) - p.r) / (p.r / 2)));
+      k = Math.min(k, p.k + (1 - p.k) * t * t * (3 - 2 * t));
+    }
+    return k;
+  };
+  const hills = (x: number, z: number) => {
+    const f = Math.max(0, Math.min(1, (fbm(x, z) - 0.3) / 0.42));
+    const outside = Math.max(Math.abs(x), Math.abs(z)) > d.half + 2 ? 1.6 : 1;
+    const ridge = d.ridges?.length ? profile(d.ridges, x, z) * (0.65 + 0.35 * noise(x / 45 + 17, z / 45 + 31)) : 0;
+    return d.hills.height * outside * f * f * (3 - 2 * f) * plain(x, z) + ridge;
+  };
+  const carve = (x: number, z: number) => profile(d.ravines, x, z);
   const height = (x: number, z: number) => hills(x, z) - carve(x, z);
   return {
     hills,

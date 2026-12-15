@@ -23,6 +23,12 @@ export interface MountDef {
   group: number;
   /** weapon set (swap chassis): the weapon only works while this set is the active one (default 0) */
   set?: number;
+  /**
+   * swap chassis: where the weapon goes while its set is stowed (docs/models.md#ability-animation). `offset`: its origin, torso-local
+   * like `offset` (an arm weapon's is taken in the arm's frame, so it keeps pitching with the arm); `pitch`: nose up, degrees;
+   * `turn`: about its own up axis, degrees, a multiple of 180 (the hit box ignores it otherwise). Without it the weapon stays put.
+   */
+  stow?: { offset: V3; pitch?: number; turn?: number };
   /** what this hardpoint can host beyond its class, e.g. "shield" (room beside the arm for a shield plate) */
   features?: string[];
 }
@@ -58,13 +64,16 @@ export interface AbilityDef {
   velocity?: number; // jump: initial upward speed
   speedMul?: number; // dash, roll: speed multiplier
   duration?: number; // dash: seconds
+  inertia?: number; // roll: seconds to reach speed, and to coast to a stop
+  turnRate?: number; // roll: how fast the rolling direction swings round to the one pressed, rad / s
+  reloadMul?: number; // roll: reload speed while a ball (weapons retracted)
 }
 
-/** whether the weapon on mount `i` can fire in the given ability mode (roll: all retracted; swap: only the active set) */
+/** whether the weapon on mount `i` is out (can fire, passives work) in the given ability mode (roll: all retracted into the ball; swap: only the active set) */
 export function mountActive(c: ChassisDef, i: number, mode: number): boolean {
   const id = c.ability?.id;
-  if (id === "roll") return mode === 0;
   if (id === "swap") return (c.mounts[i].set ?? 0) === mode;
+  if (id === "roll") return mode === 0;
   return true;
 }
 
@@ -123,7 +132,7 @@ export function designChassis(c: ChassisDef): ChassisDef {
       radius: s.radius * k,
       height: s.height * k,
     },
-    mounts: c.mounts.map((m) => ({ ...m, offset: v(m.offset) })),
+    mounts: c.mounts.map((m) => ({ ...m, offset: v(m.offset), stow: m.stow && { ...m.stow, offset: v(m.stow.offset) } })),
   };
   designCache.set(c.id, d);
   return d;

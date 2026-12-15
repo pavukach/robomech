@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { clear } from "./dom";
+import { prof } from "./profiler";
 
 export interface Scene {
   enter(): void | Promise<void>;
@@ -52,6 +53,9 @@ export class App {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
+    prof.frame();
+    prof.begin("frame");
     this.current?.update(dt);
+    prof.end();
   }
 }

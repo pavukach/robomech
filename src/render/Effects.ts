@@ -1,9 +1,22 @@
 import * as THREE from "three";
 import { MECH_SCALE as S, type V3 } from "../content/mechs";
-import type { WeaponDef } from "../content/weapons";
+import { falloff, type WeaponDef } from "../content/weapons";
 
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
 const SPHERE = new THREE.SphereGeometry(1, 16, 12);
+/** a tracer that ran out to max range: full for the first half, fading to nothing at its end (vertex colours, additive) */
+const CYL_FADE = (() => {
+  const g = new THREE.CylinderGeometry(1, 1, 1, 6, 4, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
+  const pos = g.getAttribute("position");
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) col.fill(Math.min(1, (1 - pos.getZ(i)) * 2), i * 3, i * 3 + 3);
+  g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  return g;
+})();
+
+/** impact size and brightness from the damage multiplier at that distance: full damage reads big and bright */
+const impactSize = (mul: number) => 0.35 + 0.65 * mul;
+const impactBright = (mul: number) => 0.3 + 0.7 * mul;
 
 interface Fading {
   obj: THREE.Mesh;
@@ -49,7 +62,11 @@ export class Effects {
     });
   }
 
-  tracer(from: V3, to: V3, def: WeaponDef) {
+  /**
+   * `hit`: the damage multiplier where the shot landed (`falloff` at that distance), which scales the impact;
+   * null when it ran out to max range in mid-air: then there is no impact and the tracer fades out towards its end.
+   */
+  tracer(from: V3, to: V3, def: WeaponDef, hit: number | null) {
     const len = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
     if (len < 0.01) return;
     // lasers get a thicker, longer-lived beam as the class grows; seer beams are hair-thin
@@ -57,34 +74,49 @@ export class Effects {
     const thick = S * (laser ? { light: 0.07, medium: 0.11, heavy: 0.2 }[def.cls] : def.model === "seer" ? 0.03 : 0.05);
     const life = laser ? 0.12 + (def.cls === "heavy" ? 0.12 : 0) : 0.07;
     const mat = this.basic(def.color, 0.9);
-    const m = new THREE.Mesh(CYL, mat);
+    if (hit === null) mat.vertexColors = true;
+    const m = new THREE.Mesh(hit === null ? CYL_FADE : CYL, mat);
     m.position.set(from[0], from[1], from[2]);
     m.lookAt(to[0], to[1], to[2]);
     m.scale.set(thick, thick, len);
     this.scene.add(m);
     this.fading.push({ obj: m, mat, life, max: life, op: 0.9 });
     this.flash(from, def.color, 0.35 * S + thick * 2, 0.06);
-    if (!laser) this.flash(to, 0xffd9a0, 0.3 * S, 0.1);
+    if (hit !== null) this.flash(to, laser ? def.color : 0xffd9a0, 0.4 * S * impactSize(hit), laser ? 0.14 : 0.1, impactBright(hit));
   }
 
-  flash(p: V3, color: number, size: number, life: number) {
-    const mat = this.basic(color, 1);
+  flash(p: V3, color: number, size: number, life: number, opacity = 1) {
+    const mat = this.basic(color, opacity);
     const m = new THREE.Mesh(SPHERE, mat);
     m.position.set(p[0], p[1], p[2]);
     m.scale.setScalar(size);
     this.scene.add(m);
-    this.fading.push({ obj: m, mat, life, max: life });
+    this.fading.push({ obj: m, mat, life, max: life, op: opacity });
   }
 
-  explosion(p: V3, radius: number, color: number) {
-    this.onExplosion?.(p, radius);
-    const mat = this.basic(color, 0.7);
+  /** a break's mini-explosion: a short bright pop and a puff of dust in the broken material's colour, swelling out */
+  burst(p: V3, radius: number, color: number) {
+    this.flash(p, 0xffd9a0, radius * 0.35, 0.1, 0.8);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false });
     const m = new THREE.Mesh(SPHERE, mat);
     m.position.set(p[0], p[1], p[2]);
     m.scale.setScalar(radius * 0.3);
     this.scene.add(m);
-    this.fading.push({ obj: m, mat, life: 0.4, max: 0.4, grow: radius, base: radius * 0.3, op: 0.7 });
-    this.flash(p, 0xffffff, radius * 0.4, 0.12);
+    this.fading.push({ obj: m, mat, life: 0.55, max: 0.55, grow: radius, base: radius * 0.3, op: 0.55 });
+  }
+
+  /** `mul`: a projectile impact's damage multiplier, scaling how big and bright it reads (1 for NPC and kill explosions); debris still gets the full radius */
+  explosion(p: V3, radius: number, color: number, mul = 1) {
+    this.onExplosion?.(p, radius);
+    const r = radius * impactSize(mul);
+    const op = 0.7 * impactBright(mul);
+    const mat = this.basic(color, op);
+    const m = new THREE.Mesh(SPHERE, mat);
+    m.position.set(p[0], p[1], p[2]);
+    m.scale.setScalar(r * 0.3);
+    this.scene.add(m);
+    this.fading.push({ obj: m, mat, life: 0.4, max: 0.4, grow: r, base: r * 0.3, op });
+    this.flash(p, 0xffffff, r * 0.4, 0.12, impactBright(mul));
   }
 
   spawnProjectile(id: string, origin: V3, dir: V3, def: WeaponDef, own: boolean) {
@@ -134,7 +166,7 @@ export class Effects {
       const hit = ray([p.pos.x, p.pos.y, p.pos.z], dir, len, p.own);
       if (hit !== null) {
         const at: V3 = [p.pos.x + dir[0] * hit, p.pos.y + dir[1] * hit, p.pos.z + dir[2] * hit];
-        this.explosion(at, p.def.splash ?? 1.2 * S, p.def.color);
+        this.explosion(at, p.def.splash ?? 1.2 * S, p.def.color, falloff(p.def, p.travelled + hit));
         this.removeProj(id);
         continue;
       }

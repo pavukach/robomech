@@ -35,7 +35,8 @@ Models are drawn around the gameplay data; they never set it.
 - Parts stay roughly inside their hitboxes; small parts may poke out.
 - Thigh and shin lengths are computed from hip height and the rest pose, so soles touch the ground and feet stay level.
 - **Each arm pivots at its hardpoint**, so a drawn muzzle is exactly where the sim fires from.
-- Weapons are built along +Z with the origin at the hardpoint and the muzzle at the class barrel length (`data/game.json`). Cross-sections scale by class.
+- Weapons are built along +Z with the origin at the hardpoint and the muzzle at the class barrel length (`data/game.json`). Cross-sections scale by class, times `weaponScale`; the shield plate is sized to its arm and skips that factor.
+- Each weapon has a hit box per class (`weaponBox`, [combat.md](combat.md#damage)) that follows the model's pose, stowed or out; models stay roughly inside it.
 - Shoulder hardpoints above the torso get a pylon.
 - The right side is the mirror of the left.
 
@@ -45,23 +46,35 @@ Models are drawn around the gameplay data; they never set it.
 - **Bastion:** line mech. Broad chest, head sunk into it, vented backpack, pauldrons, heavy forearms, human legs.
 - **Ferret:** dasher. Low swept wedge with a sloped visor, twin booster nozzles at the back, human legs, Wisp's arm pods.
 - **Ibex:** jumper. Narrow chest, tall pistons on a back rack, long reverse-joint legs with a spring down each shin.
-- **Janus:** swapper. Bastion's legs, a visor on the front *and* the back, a roof rack for the stowed set.
-- **Bee-K:** a faceted ball (the torso's half height is its radius) on short legs, an equator stripe and a visor. Sockets for the weapons that pull in.
+- **Janus:** swapper. Bastion's legs, a visor on the front *and* the back, the top set on the roof, a back rack with a clamp per stowed top weapon.
+- **Bee-K:** a faceted ball (the torso's half height is its radius) split at the equator: the upper half, with the visor and the weapon sockets, turns with the torso; the lower half, with the equator stripe, keeps the legs' heading (`base` in the spec). It stands on four **spider legs**: each leaves a socket sunk into the ball a little below its centre, splayed diagonally (front pair forward and out, back pair back and out); the thigh rises to a knee above the equator and a long tapering shin reaches down and out to a claw tip. The side weapons sit high on the upper half, clear of the front knees; all weapons retract into the ball when it rolls.
 - **Goliath:** fortress. Wide hull with a sloped front plate, visor under a brow, chest turret socket, exhaust stacks, huge arm housings, thick legs.
 
 ## Animation
 
-Legs place their feet procedurally: wherever the animated foot would land, a two-bone IK reaches it to the actual ground there (a ray down from the foot), so mechs stand and walk on slopes and ledges without floating or sinking. With no ground to ask (menus, the hangar) they walk on a level floor.
+In a match the feet step on the real ground:
 
-Animation is shared: walk cycle on top of the rest pose (the knee folds on the swing half of the stride, in either direction), bob, tucked legs when airborne, kneel and slump when dead. Arms and torso weapons pitch with the aim.
+- **Planted feet stay put** in the world (no sliding); a two-bone IK reaches each one, leaning the leg sideways when the foot is not under the hip, and the sole lies along the ground.
+- **A foot steps** once it drifts too far from its ideal spot: under its hip, led by the mech's velocity, so it lands half a step ahead. A ray down finds the landing; a spot too far up or down (a wall, a drop) falls back to under the hip.
+- **Gait:** the legs form two groups (left / right; diagonal pairs on Bee-K) that take turns: one only lifts while every foot is down, unless a foot is far off. Faster walking means quicker, longer steps.
+- **The step is an arc** that clears the higher end by a lift that grows with the step, rising before it moves across when stepping up a ledge.
+- **The body adapts:** hips and torso sink a little so the lowest foot can still be reached. Render only: the sim's position and muzzles don't move.
+- **Hip joints** are per chassis (`hipJoints` in the spec, default one pair at `legX` facing forward). A joint may turn its leg's plane outward (`yaw`): the leg then steps and solves its IK in that plane, and without ground its walk cycle swings it about the vertical.
+- Leaving the ground, rolling up or respawning lifts the feet; they plant again under the hips on landing.
+
+With no ground to ask (menus, the hangar) the legs play a walk cycle on a level floor (the knee folds on the swing half of the stride, in either direction).
+
+Shared: bob, tucked legs when airborne, kneel and slump when dead. Arms and torso weapons pitch with the aim.
 
 ### Ability animation
 
-Models read `Pose.mode`. **Bee-K** rolled up: legs shrink into the ball, the ball drops to rest on the ground, and weapons slide into the centre of it, shrinking away; it spins with distance travelled and eases back upright when unrolled. **Janus** hides the stowed set; destroyed weapons still disappear. `models.html?show=beek&mode=1` shows the rolled pose.
+Models read `Pose.mode`. **Bee-K** rolled up: legs shrink into their sockets and the weapons sink into the ball's centre, shrinking as they go (both hidden once in), the ball drops to rest on the ground and spins the way it actually moves (about the axis across its velocity, by distance over radius), so a curve or a skid shows, and eases back upright when unrolled, the legs and weapons coming back out. **Janus** moves the stowed set instead of hiding it, eased both ways: top weapons (shoulders, top) **fold back onto the back rack**, muzzle up; arm weapons **slide back along the forearm and turn**, muzzle to the rear (outward through the turn). Stowed weapons stop aiming, but arm ones still pitch with their arm. The poses are `stow` on each hardpoint in `data/mechs.json`, and one function (`weaponPlace` in `src/sim/kinematics.ts`) places a weapon for both the model and its hit box. Shield plates stay put; destroyed weapons still disappear. `models.html?show=beek&mode=1` shows the rolled pose, `show=janus&mode=1` the other set stowed.
 
 ## NPC models
 
-`src/models/npcs.ts`: a tracked hull, turret and long gun sized from the NPC's hit box (so model and hitbox agree), and a parachute canopy with lines that shows while it drops. Viewer: `models.html?show=npcs`.
+`src/models/npcs.ts`: a tracked hull, turret and long gun (`tank`), or a cab and cargo box (`hauler`, with a cross and beacon on the engineer) sized from the NPC's hit box (so model and hitbox agree), and a parachute canopy with lines that shows while it drops. Viewer: `models.html?show=npcs` (turrets shown turned and raised).
+
+A tank is three parts, nested hull → turret → gun: the **turret** yaws about its ring on the hull roof, the **gun** (barrel and mantlet) pitches about its trunnion at the turret front. The pivots and the gun length come from one place, `npcRig` in `src/content/npcs.ts`, which the sim also uses for the muzzle, so shells leave the drawn barrel. The renderer smooths turret yaw and gun pitch like the hull, and kicks the barrel back along its axis on each shot.
 
 ## Weapon models
 
@@ -85,11 +98,15 @@ Models read `Pose.mode`. **Bee-K** rolled up: legs shrink into the ball, the bal
 | `plate` | PLT-L |
 | `module` | SRV-L, FCS-M, LDR-M (the glow colour tells them apart) |
 
-Weapons that share a model differ only in class scale and barrel length.
+Weapons that share a model differ only in class scale and barrel length. Weapons are drawn big enough to be hit and to cover what is behind them ([combat.md](combat.md#damage)); the hangar shows them at their old framing.
 
 ## Decisions
 
 - **"Models as code, regenerable and easy to tweak"** was read as models built at load time from code, not as a generator that exports assets.
 - **"Low poly"** = flat shading, low-side prisms, chamfered and tapered blocks.
 - **Arm pivot moved to the hardpoint** so the drawn and real muzzle agree when aiming up or down.
+- **"Make weapons bigger"** (about 1.4×): cross-sections via `weaponScale`, and the barrel lengths in `data/game.json` grew by the same factor, so muzzles (where shots start) moved forward with the drawn ones. Janus's shoulders moved outward to clear the bigger top weapon.
+- **"Swapped weapons move instead of disappearing":** top weapons stand muzzle-up on a back rack (a quarter fold back that swings round the torso), arm weapons slide back and half-turn so the muzzle points rearwards. A shield plate has nothing to stow and stays beside its arm (it covers whether stowed or not, as before).
 - The silhouettes (scout / line / fortress, reverse-joint Wisp) were chosen in this remake.
+- **"Spider-like Bee-K legs, attached to the torso":** the legs moved from under the ball to sockets on it, with splayed leg planes (a rig feature any chassis can use). Since the legs are now fixed to the ball, the hips no longer pitch along the feet; the long legs reach instead. The legs reach well beyond the legs' hit box (`legBox`); that box was left as it is.
+- **"Step properly on elevated places"** was read as planted feet with gait-coordinated stepping (not a faster walk cycle). Its constants are pure animation and live in `MechModel.ts`, not `data/`. A remote mech counts as airborne only when it is also well above the ground, so climbing a slope doesn't tuck its legs.

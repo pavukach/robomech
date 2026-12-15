@@ -2,19 +2,22 @@
  * Build-time bake: map layouts (src/content/maps.ts) + data/destruction.json -> src/generated/.
  * - fractures structure parts into 3D Voronoi cells
  * - support graph: touching pieces of one structure, and which rest on the ground
- * - the ground: one continuous surface from the relief (src/content/relief.ts), flattened near structures and
- *   spawns, partitioned into irregular fracture chunks that are pieces too. Rules: docs/destruction.md#terrain.
+ * - the ground: a shell of 3D Voronoi cells following the relief (src/content/relief.ts), flattened near
+ *   structures and spawns; the cells are pieces too. Rules: docs/destruction.md#terrain.
  * Deterministic: the same inputs give byte-identical files.
  */
 import { Box3, Euler, Quaternion, Vector3 } from "three";
-import { layouts, shadeColor, type BoxDef, type MapLayout } from "../../src/content/maps";
-import type { BakedGround, BakedPiece } from "../../src/content/world";
+import { layouts, type BoxDef, type MapLayout } from "../../src/content/maps";
+import type { BakedGround, BakedPiece, GroundDef } from "../../src/content/world";
+import { heightAt } from "../../src/sim/ground";
 import { footprintDist, groundHeight, makeRelief, type FlattenCfg, type Footprint } from "../../src/content/relief";
 import { rng } from "../../src/core/rng";
 import D from "../../data/destruction.json";
 import { fracture } from "./fracture";
+import { EDGE, shellCells, type V } from "./voronoi";
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+const r2 = (v: number) => Math.round(v * 100) / 100;
 
 // ------------------------------------------------------------------ shared box helpers
 
@@ -61,7 +64,8 @@ function minY(b: BoxDef): number {
   return m;
 }
 
-type Piece = BakedPiece & { anchor?: boolean };
+/** `g`: a ground cell, kept for ids and footings but rebuilt by the game instead of written out */
+type Piece = BakedPiece & { anchor?: boolean; g?: 1 };
 
 // ------------------------------------------------------------------ structures
 
@@ -142,38 +146,11 @@ function bakeStructures(L: MapLayout, ground: (x: number, z: number) => number):
 
 // ------------------------------------------------------------------ ground
 
-/** a corner of a cell polygon; `l` is the site across the edge that starts here (-1 = the arena edge) */
-interface Corner {
-  x: number;
-  z: number;
-  l: number;
-}
-
-/** keep the part of a convex polygon on the side nx*x + nz*z <= c; the new edge along the cut belongs to `label` */
-function clipPoly(poly: Corner[], nx: number, nz: number, c: number, label: number): Corner[] {
-  const out: Corner[] = [];
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % poly.length];
-    const da = nx * a.x + nz * a.z - c;
-    const db = nx * b.x + nz * b.z - c;
-    const hit = (): { x: number; z: number } => {
-      const t = da / (da - db);
-      return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
-    };
-    if (da <= 0) {
-      out.push(a);
-      if (db > 0) out.push({ ...hit(), l: label });
-    } else if (db <= 0) out.push({ ...hit(), l: a.l });
-  }
-  return out;
-}
-
 /**
- * The ground is one continuous surface (heights on a raster, sampled smoothly) partitioned into SHARDS:
- * the convex Voronoi cells of a jittered set of sites, so every edge runs at its own angle (never a grid,
- * never squares). Each breakable shard is a piece with HP and a bounding box (for splash); its real shape
- * is rebuilt from the polygon at load (src/sim/ground.ts). Only the arena perimeter stays fixed.
+ * The ground is a SHELL of 3D Voronoi cells (`terrain.layers` deep, `terrain.shell` thick) over bedrock, cut in
+ * terrain-following space (x, z, depth below the surface), so the cells follow the hills and no cell is a box or a
+ * grid tile. Each breakable cell is a piece with HP and a bounding box (for splash); its real shape is rebuilt
+ * from the shared vertices at load (src/sim/ground.ts). Only the cells at the arena perimeter stay fixed.
  * Rules: docs/destruction.md#terrain.
  */
 function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number) => number): BakedGround {
@@ -184,87 +161,74 @@ function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number
   const r = rng(L.hills.seed * 9871 + 3);
   const h: number[] = [];
   for (let iz = 0; iz <= n; iz++) for (let ix = 0; ix <= n; ix++) h.push(r3(ground(-half + ix * cs, -half + iz * cs)));
+  const surface = (x: number, z: number) => heightAt({ cell: cs, n, x0: -half, z0: -half, h } as unknown as GroundDef, x, z);
 
-  // jittered sites, one per ~tile-sized area
+  // jittered sites: a column per ~tile-sized area, `layers` of them down through the shell
   const sn = Math.max(1, Math.round((2 * half) / T.tile));
   const sp = (2 * half) / sn;
-  const sites: [number, number][] = [];
-  for (let gz = 0; gz < sn; gz++) for (let gx = 0; gx < sn; gx++) sites.push([-half + (gx + 0.5 + (r() - 0.5) * 0.8) * sp, -half + (gz + 0.5 + (r() - 0.5) * 0.8) * sp]);
+  const ly = T.shell / T.layers;
+  const sites: V[] = [];
+  for (let gz = 0; gz < sn; gz++)
+    for (let gx = 0; gx < sn; gx++)
+      for (let gy = 0; gy < T.layers; gy++)
+        sites.push([-half + (gx + 0.5 + (r() - 0.5) * 0.8) * sp, -T.shell + (gy + 0.5 + (r() - 0.5) * 0.8) * ly, -half + (gz + 0.5 + (r() - 0.5) * 0.8) * sp]);
+  const cells = shellCells(sites, sn, T.layers, half, T.shell);
 
-  // each site's cell: the arena square clipped by the bisector with every nearby site
-  const polys: Corner[][] = sites.map(([sx, sz], i) => {
-    const gx = i % sn;
-    const gz = Math.floor(i / sn);
-    let poly: Corner[] = [{ x: -half, z: -half, l: -1 }, { x: half, z: -half, l: -1 }, { x: half, z: half, l: -1 }, { x: -half, z: half, l: -1 }];
-    const near: number[] = [];
-    for (let dz = -2; dz <= 2; dz++)
-      for (let dx = -2; dx <= 2; dx++) {
-        const x = gx + dx;
-        const z = gz + dz;
-        if ((dx || dz) && x >= 0 && z >= 0 && x < sn && z < sn) near.push(z * sn + x);
+  // shared vertices (rounded, so neighbouring cells agree), faces as [label, count, ...vertex]
+  const verts: number[] = [];
+  const vid = new Map<string, number>();
+  const packed: number[][] = cells.map((cell) => {
+    const out: number[] = [];
+    for (const f of cell) {
+      const ids: number[] = [];
+      for (const p of f.v) {
+        const key = `${r2(p[0])},${r2(p[1])},${r2(p[2])}`;
+        let k = vid.get(key);
+        if (k === undefined) {
+          vid.set(key, (k = verts.length / 3));
+          verts.push(r2(p[0]), r2(p[2]), r2(p[1]));
+        }
+        if (ids[ids.length - 1] !== k && ids[0] !== k) ids.push(k);
       }
-    near.sort((a, b) => Math.hypot(sites[a][0] - sx, sites[a][1] - sz) - Math.hypot(sites[b][0] - sx, sites[b][1] - sz));
-    for (const j of near) {
-      const nx = sites[j][0] - sx;
-      const nz = sites[j][1] - sz;
-      poly = clipPoly(poly, nx, nz, (nx * (sx + sites[j][0]) + nz * (sz + sites[j][1])) / 2, j);
+      if (ids.length >= 3) out.push(f.l, ids.length, ...ids);
     }
-    // Drop only edges that vanish at baked precision. A distance threshold can make
-    // opposite faces keep different endpoints and tear apart when excavated.
-    const rounded = poly.map(c => ({ x: r3(c.x), z: r3(c.z), l: c.l }));
-    return rounded.filter((c, k) => {
-      const next = rounded[(k + 1) % rounded.length];
-      return c.x !== next.x || c.z !== next.z;
-    });
+    return out;
   });
 
-  const edges = new Set<string>();
-  for (const poly of polys) {
-    for (let k = 0; k < poly.length; k++) {
-      const a = poly[k], b = poly[(k + 1) % poly.length];
-      if (a.l < 0) continue;
-      if (!edges.delete(`${b.x},${b.z}:${a.x},${a.z}`)) edges.add(`${a.x},${a.z}:${b.x},${b.z}`);
-    }
-  }
-  if (edges.size) throw new Error(`${L.id}: unmatched terrain edge ${edges.values().next().value}`);
-
-  // leave a solid footing at the arena boundary
+  // leave a solid footing at the arena boundary; every other cell is a breakable piece
   const id: number[] = sites.map(() => -1);
-  polys.forEach((poly, i) => {
-    const rad = Math.max(...poly.map((c) => Math.hypot(c.x - sites[i][0], c.z - sites[i][1])));
-    if (L.walls.some((b) => footprintDist(b, sites[i][0], sites[i][1]) < rad + 0.5)) return;
-    let x0 = Infinity;
-    let x1 = -Infinity;
-    let z0 = Infinity;
-    let z1 = -Infinity;
-    let top = -Infinity;
-    for (const c of poly) {
-      x0 = Math.min(x0, c.x);
-      x1 = Math.max(x1, c.x);
-      z0 = Math.min(z0, c.z);
-      z1 = Math.max(z1, c.z);
-      top = Math.max(top, ground(c.x, c.z));
-    }
-    const box: BoxDef = { x: (x0 + x1) / 2, y: (top + T.bedrock) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hy: (top - T.bedrock) / 2, hz: (z1 - z0) / 2, color: shadeColor(L.ground, 0.92 + r() * 0.16) };
+  cells.forEach((cell, i) => {
+    if (!cell.length) return;
+    const [sx, , sz] = sites[i];
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity, rad = 0;
+    for (const f of cell)
+      for (const [x, d, z] of f.v) {
+        const y = surface(x, z) + d;
+        x0 = Math.min(x0, x);
+        x1 = Math.max(x1, x);
+        z0 = Math.min(z0, z);
+        z1 = Math.max(z1, z);
+        y0 = Math.min(y0, y);
+        y1 = Math.max(y1, y);
+        rad = Math.max(rad, Math.hypot(x - sx, z - sz));
+      }
+    if (L.walls.some((b) => footprintDist(b, sx, sz) < rad + 0.5)) return;
+    if (cell.some((f) => f.l === EDGE)) return;
     id[i] = pieces.length;
-    pieces.push({ ...box, x: r3(box.x), y: r3(box.y), z: r3(box.z), hx: r3(box.hx), hy: r3(box.hy), hz: r3(box.hz), ry: 0, rx: 0, mat: "ground", s: pieces.length, nb: [], g: 1 });
+    // not written out: the game rebuilds ground pieces from the cells (src/content/world.ts)
+    pieces.push({ x: (x0 + x1) / 2, y: 0, z: (z0 + z1) / 2, hx: 0, hy: 0, hz: 0, ry: 0, rx: 0, color: L.ground, mat: "ground", s: pieces.length, nb: [], g: 1 });
   });
-  // The closest Voronoi site owns the ground under this foundation.
+  // The cell under a foundation's centre, at the surface, holds it up.
   for (const p of pieces) {
     if (!p.anchor) continue;
     let nearest = Infinity;
     for (let i = 0; i < sites.length; i++) {
-      const d = (sites[i][0] - p.x) ** 2 + (sites[i][1] - p.z) ** 2;
+      const d = (sites[i][0] - p.x) ** 2 + sites[i][1] ** 2 + (sites[i][2] - p.z) ** 2;
       if (d >= nearest) continue;
       nearest = d;
       p.footing = id[i];
     }
   }
-  // neighbours: shards that share an edge
-  polys.forEach((poly, i) => {
-    if (id[i] < 0) return;
-    for (const c of poly) if (c.l >= 0 && id[c.l] >= 0 && !pieces[id[i]].nb.includes(id[c.l])) pieces[id[i]].nb.push(id[c.l]);
-  });
 
   // the far ground, coarser, out to the fog line (cells line up with the arena edge)
   const oc = half / Math.max(1, Math.round(half / T.outerCell));
@@ -273,16 +237,15 @@ function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number
   const oh: number[] = [];
   for (let iz = 0; iz <= on; iz++) for (let ix = 0; ix <= on; ix++) oh.push(r3(ground(-om * oc + ix * oc, -om * oc + iz * oc)));
 
-  if (Math.min(...h, ...oh) < T.bedrock + T.crater.maxDepth) throw new Error(`${L.id}: ground reaches below the bedrock level (terrain.bedrock)`);
   return {
     cell: cs,
     n,
     x0: -half,
     z0: -half,
-    crater: T.crater,
-    bedrock: T.bedrock,
+    shell: T.shell,
     h,
-    polys: polys.map((poly) => poly.flatMap((c) => [c.x, c.z])),
+    v: verts,
+    cells: packed,
     ids: id,
     colors: [L.ground, L.dirt, L.rock],
     outer: { cell: oc, n: on, x0: -om * oc, h: oh },
@@ -290,13 +253,13 @@ function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number
 }
 
 function bakeMap(L: MapLayout): { pieces: BakedPiece[]; ground: BakedGround } {
-  const relief = makeRelief({ half: L.half, hills: L.hills, ravines: L.ravines });
+  const relief = makeRelief(L);
   const flat: Footprint[] = [...L.walls, ...L.boxes.filter((b) => !b.sit)];
   const cfg = D.terrain as FlattenCfg;
   const surface = (x: number, z: number) => groundHeight(relief, flat, L.spawns, cfg, x, z);
   const pieces = bakeStructures(L, surface);
   const ground = bakeGround(L, pieces, surface);
-  return { pieces: pieces.map(({ anchor: _anchor, ...piece }) => piece), ground };
+  return { pieces: pieces.filter((p) => !p.g).map(({ anchor: _anchor, ...piece }) => piece), ground };
 }
 
 // ------------------------------------------------------------------ output

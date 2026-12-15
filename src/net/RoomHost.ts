@@ -1,4 +1,5 @@
 import { sanitizeLoadout, weaponFits } from "../content/loadout";
+import { prof } from "../core/profiler";
 import { CHASSIS } from "../content/mechs";
 import { WEAPONS } from "../content/weapons";
 import { MAPS } from "../content/maps";
@@ -254,7 +255,9 @@ export class RoomHost {
     while (this.acc >= DT && steps < 15 && !sim.ended) {
       this.acc -= DT;
       steps++;
-      sim.step();
+      prof.begin("host");
+      prof.time("step", () => sim.step());
+      prof.begin("send");
       for (const o of sim.out) {
         if (o.to === null) this.broadcast(o.msg);
         else this.chans.get(o.to)?.sendRel(o.msg);
@@ -262,13 +265,17 @@ export class RoomHost {
       }
       sim.out.length = 0;
       if (sim.tick % SNAPSHOT_EVERY === 0 || sim.ended) {
-        for (const [pid, ch] of this.chans) {
-          ch.sendUnrel(sim.snapshotFor(pid));
-          const hm = sim.drainHits(pid);
-          if (hm.length) ch.sendRel({ t: "hm", v: hm } satisfies HostMsg);
-        }
+        prof.time("snapshots", () => {
+          for (const [pid, ch] of this.chans) {
+            ch.sendUnrel(sim.snapshotFor(pid));
+            const hm = sim.drainHits(pid);
+            if (hm.length) ch.sendRel({ t: "hm", v: hm } satisfies HostMsg);
+          }
+        });
         sim.clearFx();
       }
+      prof.end();
+      prof.end();
     }
   }
 

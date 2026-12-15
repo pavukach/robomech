@@ -45,11 +45,25 @@ export class Showroom {
 
   /** fraction of screen height to move the rendered image up (keeps the model clear of bottom UI) */
   shiftY = 0;
+  /** pixels to move the rendered image left (centres the stage in the space left of a side panel) */
+  shiftX = 0;
+  private w = 1;
+  private h = 1;
 
   resize(w: number, h: number) {
+    this.w = w;
+    this.h = h;
     this.camera.aspect = w / h;
-    if (this.shiftY) this.camera.setViewOffset(w, h, 0, h * this.shiftY, w, h);
+    if (this.shiftY || this.shiftX) this.camera.setViewOffset(w, h, this.shiftX, h * this.shiftY, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
+  }
+
+  /** move the image left by `px` (see shiftX) */
+  setShiftX(px: number) {
+    if (Math.abs(px - this.shiftX) < 0.5) return;
+    this.shiftX = px;
+    this.resize(this.w, this.h);
   }
 
   dispose() {

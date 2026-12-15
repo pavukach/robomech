@@ -21,6 +21,9 @@ export interface MoveState {
   mode: number;
   /** ability key was down on the previous input, for the toggles that act on a press */
   abHeld: boolean;
+  /** rolled ball: the velocity it carries (it speeds up and slows down over `ability.inertia`) */
+  rx: number;
+  rz: number;
 }
 
 export interface MoveInput {
@@ -37,6 +40,8 @@ export interface Mover {
 }
 
 const GRAVITY = GAME.gravity;
+/** a contact this close to vertical (|normal.y| at most this, about 70° and steeper) is a wall the ball can't climb */
+const WALL_NY = 0.35;
 
 /**
  * Strafe-style movement: input is camera-relative, legs turn toward the
@@ -88,7 +93,22 @@ export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: bo
     st.jumpCd = ab.cooldown;
     st.legYaw = len > 0.01 ? moveYaw : wrapAngle(inp.y);
   }
-  if (ab?.id === "dash" && st.jumpCd > ab.cooldown - (ab.duration ?? 0.3)) {
+  if (rolling) {
+    // the keys pick the direction to roll in; the ball's heading swings round to it at `turnRate`, and it rolls
+    // along its heading, getting up to speed (and slowing when let go) over `inertia`. Legs or no legs.
+    if (len > 0.01) st.legYaw = approachAngle(st.legYaw, moveYaw, (ab!.turnRate ?? 2.5) * turnK * dt);
+    const top = topSpeed * (ab!.speedMul ?? 2);
+    const a = (top / Math.max(0.05, ab!.inertia ?? 0.3)) * dt;
+    const dx = (len > 0.01 ? Math.sin(st.legYaw) * top * len : 0) - st.rx;
+    const dz = (len > 0.01 ? Math.cos(st.legYaw) * top * len : 0) - st.rz;
+    const dl = Math.hypot(dx, dz);
+    const k = dl > a ? a / dl : 1;
+    st.rx += dx * k;
+    st.rz += dz * k;
+    vx = st.rx;
+    vz = st.rz;
+    speed = Math.hypot(vx, vz);
+  } else if (ab?.id === "dash" && st.jumpCd > ab.cooldown - (ab.duration ?? 0.3)) {
     // dashing: committed to the direction the legs were left pointing
     speed = topSpeed * (ab.speedMul ?? 3) * (legsBroken ? 0.5 : 1);
     vx = Math.sin(st.legYaw) * speed;
@@ -96,20 +116,14 @@ export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: bo
   } else if (len > 0.01) {
     let target = moveYaw;
     let backward = false;
-    if (rolling) {
-      // a ball has no front: it rolls whichever way it is pushed, at full speed, legs or no legs
-      st.legYaw = moveYaw;
-      speed = topSpeed * (ab!.speedMul ?? 2) * len;
-    } else {
-      if (Math.abs(angleDiff(moveYaw, st.legYaw)) > Math.PI * 0.62) {
-        target = wrapAngle(moveYaw + Math.PI);
-        backward = true;
-      }
-      st.legYaw = approachAngle(st.legYaw, target, c.legTurnRate * turnK * dt);
-      const align = Math.cos(angleDiff(target, st.legYaw));
-      const factor = (0.3 + 0.7 * Math.max(0, align)) * (backward ? 0.65 : 1) * (legsBroken ? 0.5 : 1);
-      speed = topSpeed * factor * len;
+    if (Math.abs(angleDiff(moveYaw, st.legYaw)) > Math.PI * 0.62) {
+      target = wrapAngle(moveYaw + Math.PI);
+      backward = true;
     }
+    st.legYaw = approachAngle(st.legYaw, target, c.legTurnRate * turnK * dt);
+    const align = Math.cos(angleDiff(target, st.legYaw));
+    const factor = (0.3 + 0.7 * Math.max(0, align)) * (backward ? 0.65 : 1) * (legsBroken ? 0.5 : 1);
+    speed = topSpeed * factor * len;
     vx = wx * speed;
     vz = wz * speed;
   }
@@ -125,7 +139,7 @@ export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: bo
   const cap = mechCapsule(c);
   m.collider.setTranslation({ x: st.x, y: st.y + cap.centerY, z: st.z });
   m.kcc.computeColliderMovement(m.collider, { x: vx * dt, y: st.vy * dt, z: vz * dt }, undefined, Q_MOVE);
-  // Scramble up sheer crater faces when driving into them. Never climb a building or arena wall.
+  // Scramble up sheer pit walls when driving into them. Never climb a building or arena wall.
   if (speed > 0 && st.vy <= 0) {
     for (let i = 0; i < m.kcc.numComputedCollisions(); i++) {
       const hit = m.kcc.computedCollision(i);
@@ -138,6 +152,22 @@ export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: bo
     }
   }
   const mv = m.kcc.computedMovement();
+  if (rolling) {
+    // A wall takes the speed going into it. Slopes and seams don't: the ball keeps its speed while the controller
+    // climbs or slides over them (taking the speed it actually moved stalled it on any hill).
+    for (let i = 0; i < m.kcc.numComputedCollisions(); i++) {
+      const n = m.kcc.computedCollision(i)?.normal1;
+      if (!n || Math.abs(n.y) > WALL_NY) continue;
+      const nl = Math.hypot(n.x, n.z);
+      const into = (st.rx * n.x + st.rz * n.z) / nl;
+      if (into * into < 1e-6) continue;
+      st.rx -= (n.x / nl) * into;
+      st.rz -= (n.z / nl) * into;
+    }
+  } else {
+    st.rx = 0;
+    st.rz = 0;
+  }
   st.x += mv.x;
   st.y += mv.y;
   st.z += mv.z;

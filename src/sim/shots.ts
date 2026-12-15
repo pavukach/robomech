@@ -59,13 +59,15 @@ export function stepWeapons(
 ): void {
   const reload = (cmd.f & F_RELOAD) !== 0;
   const yawErr = Math.abs(angleDiff(cmd.y, pose.torsoYaw));
-  const reloadSpeed = 1 + mods(c, weapons, mode).reload;
+  const reloadSpeed = (1 + mods(c, weapons, mode).reload) * (c.ability?.id === "roll" && mode ? c.ability.reloadMul ?? 1 : 1);
   for (let i = 0; i < weapons.length; i++) {
     const w = weapons[i];
     if (!w) continue;
     if (!mountActive(c, i, mode)) {
-      // retracted (roll) or stowed (swap): inert. A stowed weapon comes back unloaded.
+      // stowed (swap): inert, and it comes back unloaded
       if (c.ability?.id === "swap") w.armed = false;
+      // retracted (roll): can't fire, but keeps reloading (slower)
+      else w.step(dt, false, reload, w.hp <= 0, reloadSpeed);
       continue;
     }
     if (!w.armed) {

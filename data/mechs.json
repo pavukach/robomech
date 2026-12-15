@@ -30,7 +30,7 @@
     "mounts": [
       { "id": "la", "name": "Left Arm", "cls": "light", "comp": "larm", "offset": [4, -1.25, 2], "group": 1 },
       { "id": "ra", "name": "Right Arm", "cls": "light", "comp": "rarm", "offset": [-4, -1.25, 2], "group": 1 },
-      { "id": "rs", "name": "Right Shoulder", "cls": "medium", "comp": "torso", "offset": [-2, 3, 0.5], "group": 2 }
+      { "id": "rs", "name": "Right Shoulder", "cls": "medium", "comp": "torso", "offset": [-2, 3, 0.5], "group": 1 }
     ],
     "color": "#8fa3b8"
   },
@@ -66,7 +66,7 @@
     "mounts": [
       { "id": "la", "name": "Left Arm", "cls": "light", "comp": "larm", "offset": [3.6, -1.2, 1.8], "group": 1 },
       { "id": "ra", "name": "Right Arm", "cls": "light", "comp": "rarm", "offset": [-3.6, -1.2, 1.8], "group": 1 },
-      { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [1.8, 2.7, 0.5], "group": 2 }
+      { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [1.8, 2.7, 0.5], "group": 1 }
     ],
     "color": "#a8967f"
   },
@@ -95,8 +95,8 @@
     "mounts": [
       { "id": "la", "name": "Left Arm", "cls": "medium", "comp": "larm", "offset": [5.75, -2, 2.5], "group": 1, "features": ["shield"] },
       { "id": "ra", "name": "Right Arm", "cls": "medium", "comp": "rarm", "offset": [-5.75, -2, 2.5], "group": 1, "features": ["shield"] },
-      { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [2.75, 3.875, 0.75], "group": 2 },
-      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-2.75, 3.875, 0.75], "group": 2 }
+      { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [2.75, 3.875, 0.75], "group": 1 },
+      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-2.75, 3.875, 0.75], "group": 1 }
     ],
     "color": "#9a9480"
   },
@@ -131,7 +131,7 @@
     "mounts": [
       { "id": "la", "name": "Left Arm", "cls": "medium", "comp": "larm", "offset": [5.2, -1.8, 2.2], "group": 1, "features": ["shield"] },
       { "id": "ra", "name": "Right Arm", "cls": "medium", "comp": "rarm", "offset": [-5.2, -1.8, 2.2], "group": 1, "features": ["shield"] },
-      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-2.5, 3.6, 0.6], "group": 2 }
+      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-2.5, 3.6, 0.6], "group": 1 }
     ],
     "color": "#8c9a78"
   },
@@ -145,6 +145,9 @@
       "id": "roll",
       "name": "Roll",
       "speedMul": 2.8,
+      "reloadMul": 0.5,
+      "inertia": 0.3,
+      "turnRate": 2.5,
       "cooldown": 1.5
     },
     "hp": {
@@ -165,8 +168,8 @@
     },
     "mounts": [
       { "id": "ct", "name": "Top", "cls": "heavy", "comp": "torso", "offset": [0, 4.6, 0.4], "group": 1 },
-      { "id": "ls", "name": "Left Side", "cls": "light", "comp": "torso", "offset": [3.6, 0.8, 2.2], "group": 2 },
-      { "id": "rs", "name": "Right Side", "cls": "light", "comp": "torso", "offset": [-3.6, 0.8, 2.2], "group": 2 }
+      { "id": "ls", "name": "Left Side", "cls": "light", "comp": "torso", "offset": [3, 2.2, 1.8], "group": 1 },
+      { "id": "rs", "name": "Right Side", "cls": "light", "comp": "torso", "offset": [-3, 2.2, 1.8], "group": 1 }
     ],
     "color": "#b09a58"
   },
@@ -198,11 +201,11 @@
       "height": 15.5
     },
     "mounts": [
-      { "id": "la", "name": "Left Arm", "cls": "medium", "comp": "larm", "offset": [5.5, -2, 2.4], "group": 1, "set": 0, "features": ["shield"] },
-      { "id": "ra", "name": "Right Arm", "cls": "medium", "comp": "rarm", "offset": [-5.5, -2, 2.4], "group": 1, "set": 0, "features": ["shield"] },
-      { "id": "ct", "name": "Top", "cls": "heavy", "comp": "torso", "offset": [0, 4.6, 0.2], "group": 1, "set": 1 },
-      { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [3, 3.9, 0.6], "group": 2, "set": 1 },
-      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-3, 3.9, 0.6], "group": 2, "set": 1 }
+      { "id": "la", "name": "Left Arm", "cls": "medium", "comp": "larm", "offset": [5.5, -2, 2.4], "group": 1, "set": 0, "features": ["shield"], "stow": { "offset": [5.5, -2, 0.1], "turn": 180 } },
+      { "id": "ra", "name": "Right Arm", "cls": "medium", "comp": "rarm", "offset": [-5.5, -2, 2.4], "group": 1, "set": 0, "features": ["shield"], "stow": { "offset": [-5.5, -2, 0.1], "turn": -180 } },
+      { "id": "ct", "name": "Top", "cls": "heavy", "comp": "torso", "offset": [0, 4.6, 0.2], "group": 1, "set": 1, "stow": { "offset": [0, -0.5, -5], "pitch": 90 } },
+      { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [3.4, 3.9, 0.6], "group": 1, "set": 1, "stow": { "offset": [3.4, 0, -3.9], "pitch": 90 } },
+      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-3.4, 3.9, 0.6], "group": 1, "set": 1, "stow": { "offset": [-3.4, 0, -3.9], "pitch": 90 } }
     ],
     "color": "#8e86a4"
   },
@@ -231,9 +234,9 @@
     "mounts": [
       { "id": "la", "name": "Left Arm", "cls": "heavy", "comp": "larm", "offset": [7.75, -2.5, 3.25], "group": 1 },
       { "id": "ra", "name": "Right Arm", "cls": "heavy", "comp": "rarm", "offset": [-7.75, -2.5, 3.25], "group": 1 },
-      { "id": "ls", "name": "Left Shoulder", "cls": "medium", "comp": "torso", "offset": [3.75, 4.875, 0], "group": 2 },
-      { "id": "rs", "name": "Right Shoulder", "cls": "medium", "comp": "torso", "offset": [-3.75, 4.875, 0], "group": 2 },
-      { "id": "ct", "name": "Chest", "cls": "light", "comp": "torso", "offset": [0, -0.5, 4.5], "group": 2 }
+      { "id": "ls", "name": "Left Shoulder", "cls": "medium", "comp": "torso", "offset": [3.75, 4.875, 0], "group": 1 },
+      { "id": "rs", "name": "Right Shoulder", "cls": "medium", "comp": "torso", "offset": [-3.75, 4.875, 0], "group": 1 },
+      { "id": "ct", "name": "Chest", "cls": "light", "comp": "torso", "offset": [0, -0.5, 4.5], "group": 1 }
     ],
     "color": "#7f8a6e"
   }

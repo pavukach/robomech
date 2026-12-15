@@ -50,7 +50,6 @@ export interface MatchInit {
   tick: number;
   players: PlayerInfo[];
   destroyed: number[];
-  cuts: [number, number][];
   scores: ScoreEntry[];
   you: number;
 }
@@ -77,8 +76,8 @@ export type Fx =
   | ["h", number, number, number, number, number]
   | ["p", number, number, number, number, number, number, number, number, number, number];
 
-/** NPC: id, type index, x, y, z, yaw, hp, flags (bit 0 = still on its parachute) */
-export type SnapNpc = [number, number, number, number, number, number, number, number];
+/** NPC: id, type index, x, y, z, yaw, hp, flags (bit 0 = still on its parachute), turret yaw (world), gun pitch (rad, up positive) */
+export type SnapNpc = [number, number, number, number, number, number, number, number, number, number];
 /** scrap pickup: id, x, y, z, kind (0 scrap, 1 a destroyed pilot's remnant) */
 export type SnapPick = [number, number, number, number, number];
 
@@ -87,7 +86,7 @@ export interface Snapshot {
   k: number; // host tick
   a: number; // last processed input seq of recipient
   m: SnapMech[];
-  me?: { x: number; y: number; z: number; ly: number; ty: number; vy: number; g: number /* bit 0 grounded, bit 1 ability key held, bit 2 ability mode */; jc: number; sl: number; w: number[][] };
+  me?: { x: number; y: number; z: number; ly: number; ty: number; vy: number; g: number /* bit 0 grounded, bit 1 ability key held, bit 2 ability mode */; jc: number; sl: number; /* ball roll velocity */ rx: number; rz: number; w: number[][] };
   fx: Fx[];
   npc: SnapNpc[];
   pk: SnapPick[];
@@ -101,7 +100,7 @@ export type ClientMsg =
   | { t: "loadout"; loadout: Loadout }
   | { t: "chat"; text: string }
   | { t: "in"; c: InputCmd[] }
-  | { t: "respawn"; loadout: Loadout } // after the timer: spawn again, with this loadout
+  | { t: "respawn"; loadout: Loadout } // first deploy, or after the timer: spawn (again), with this loadout
   | { t: "leave" };
 
 export type HostMsg =
@@ -111,14 +110,17 @@ export type HostMsg =
   | { t: "chat"; from: string; text: string }
   | { t: "start"; init: MatchInit }
   | { t: "kill"; killer: number; victim: number; weapon: string; scores: ScoreEntry[]; teamScores: [number, number] }
-  | { t: "destroy"; ids: number[]; cuts: [number, number][]; ox: number; oy: number; oz: number }
+  | { t: "destroy"; ids: number[]; ox: number; oy: number; oz: number }
   | { t: "part"; mech: number; comp: string }
-  | { t: "pts"; v: number; what: string } // to one player: points just earned
+  | { t: "pts"; v: number; what: string } // to one player: points just earned (v 0: just the label)
   | { t: "boom"; x: number; y: number; z: number; r: number } // an NPC blew up
-  | { t: "hm"; v: [number, number][] } // hit markers for recipient: [damage, killed 0/1] (reliable)
+  | { t: "hm"; v: HitMark[] } // hit markers for recipient (reliable)
   | { t: "roster"; players: PlayerInfo[]; scores: ScoreEntry[] }
   | { t: "end"; scores: ScoreEntry[]; teamScores: [number, number]; winner: string }
   | Snapshot;
+
+/** a hit marker: damage credited, killed 0/1, where it landed (world, rounded to 0.1 m), target key (pilot id, or -1 - NPC id) */
+export type HitMark = [number, number, number, number, number, number];
 
 /** InputCmd.f flags. Fire group g (1..5) is bit g - 1. */
 export const F_GROUPS = 31;

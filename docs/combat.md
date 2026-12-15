@@ -4,11 +4,13 @@ Code: `src/sim/` (shared by host and predicting client), `src/scenes/GameScene.t
 
 ## Damage
 
-- The **host** is authoritative. Every hit is resolved against the target's four hit zones: torso, left arm, right arm, legs.
+- The **host** is authoritative. Every hit is resolved against the target's hit zones: torso, left arm, right arm, legs, and **one box per weapon** around its model (sized by class, `weaponBox` in `data/game.json`: from behind the hardpoint to the muzzle; weapons that don't fire reach as far in front as behind). A weapon's box pitches with the aim like its model.
 - **The whole hit goes to the part that was hit, and nothing else.**
   - Torso → torso HP. Legs → legs HP (once the legs are destroyed, leg hits go to the torso).
   - Arm → the **durability of the weapon on that arm**; arms have no HP of their own. If that weapon is already offline, the hit goes to the torso.
-- Weapons mounted on the torso (shoulders, chest) have no hit zone, so they are not damaged by hits.
+  - A weapon's box → that weapon's durability, wherever it is mounted. Shoulder and chest weapons sit over or in front of the torso, so they **shield it** from that side.
+- An **offline weapon's box is gone**, like its model: shots pass on to whatever is behind it (the arm box still counts as above).
+- A **stowed** weapon (swap) keeps its box where it is stowed ([models.md](models.md#ability-animation)), so the stowed set shields the back and wears down.
 - A weapon at zero durability goes offline until respawn (HUD: `OFFLINE`).
 - **Order of modifiers** on a hit: the attacker's passive damage bonus, the LKR mark on the target (only the marker's damage), the target's passive armour; then a **barrier** (SH-HD) soaks what it can, and only the rest goes to the part ([weapons.md](weapons.md#support-weapons)).
 - A **shield** (SH-LD) adds a hit box beside its arm: hits from that side land on it first and wear its durability, protecting the torso behind it. It stops covering once destroyed.
@@ -28,6 +30,13 @@ Each weapon fires along the torso's forward direction, pulled toward the camera'
 
 ## Match flow
 
-- Respawn is **manual**: after a short delay the pilot presses Deploy, at the spawn furthest from living enemies (bots redeploy by themselves). See [raid.md](raid.md#redeploying).
+- Deploying is **manual**: a pilot enters a match undeployed and picks a preset first; after a death, a short delay, then the pilot presses Deploy, at the spawn furthest from living enemies (bots redeploy by themselves). See [raid.md](raid.md#redeploying).
 - A match ends at the time limit (and at the score limit, in the modes that have one).
 - **Practice** bots turn their camera toward a target and fire once their torso has caught up.
+
+## Decisions
+
+- **"Make weapons bigger, so they can be reliably hit and/or used as shields":** models grew about 1.4× and every weapon got its own hit box, the arm ones included (that is how the arm's zone grew to match: the forearm box is unchanged). An offline weapon's box disappears rather than passing hits through, since nothing is drawn there any more.
+- **Shields keep only their plate box** (`cover`), no weapon box.
+- **Bee-K rolled up** has only its body box: legs and weapons are retracted into the ball.
+- The cross and the shooter's own tracers still read the mechs' movement colliders, not the hit boxes, so they don't see a barrel that sticks out past them; only the host resolves hits.

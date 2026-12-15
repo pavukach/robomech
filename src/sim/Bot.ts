@@ -37,7 +37,7 @@ export class Bot {
     if (this.retarget <= 0) {
       this.retarget = 0.5;
       this.targetId = -1;
-      let best = 240;
+      let best = 300;
       for (const o of sim.allMechs()) {
         if (o.info.id === id || !o.alive) continue;
         if (sim.cfg.mode === "tdm" && o.info.team === me.info.team) continue;

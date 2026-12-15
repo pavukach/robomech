@@ -4,21 +4,22 @@
   "materials": {
     "concrete": { "hp": 900 },
     "rock": { "hp": 1400, "pieceMax": 10 },
-    "crate": { "hp": 400 },
+    "crate": { "hp": 400, "pieceMax": 8 },
     "wood": { "hp": 500, "pieceMax": 12 },
-    "ground": { "hp": 300 }
+    "ground": { "hp": 900 }
   },
   "terrain": {
-    "tile": 7,
-    "cell": 3,
-    "crater": { "depth": 1.8, "maxDepth": 5, "radius": 8 },
-    "bedrock": -30,
-    "margin": 420,
-    "outerCell": 18,
+    "tile": 8,
+    "cell": 4,
+    "shell": 12,
+    "layers": 2,
+    "margin": 700,
+    "outerCell": 24,
     "flatMargin": 10,
     "blend": 25,
     "spawnFlat": 20
   },
   "bleed": { "ref": 600, "max": 0.6 },
-  "debris": { "life": 5, "fade": 1.5, "max": 500, "speed": 18, "push": 22 }
+  "debris": { "life": 6, "max": 300, "speed": 32, "push": 40, "kick": 12 },
+  "terrainDamage": { "ref": 100, "exp": 0.4 }
 }

@@ -404,11 +404,40 @@ input[type="range"] {
 .hangar > * {
   pointer-events: auto;
 }
-.hangar-left {
+.preset-rail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rail-chip {
+  white-space: nowrap;
+}
+.preset-rail .rail-btn:first-child {
+  margin-right: 6px;
+}
+.preset-rail .rail-btn:last-child {
+  margin-left: 6px;
+}
+.rail-btn {
+  text-transform: uppercase;
+  font-size: 12px;
+}
+.hangar > .preset-rail {
   position: absolute;
-  top: 74px;
+  bottom: 28px;
   left: 16px;
-  width: 360px;
+  right: 392px;
+}
+.preset-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stage-view {
+  position: relative;
+  height: min(46vh, 380px);
 }
 .hangar-right {
   position: absolute;
@@ -935,17 +964,22 @@ input[type="range"] {
 .ability.active .ab-name {
   color: var(--amber);
 }
-.hud-dmg {
+/* damage number at the hit, on the target (src/game/Tag.ts); a kill reads red */
+.dmg-num {
   position: absolute;
-  transform: translateY(-50%);
+  left: 0;
+  top: 0;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 15px;
-  color: var(--amber);
+  font-weight: 600;
+  color: var(--text);
   text-shadow: 0 1px 0 #000;
-  opacity: 0;
+  white-space: nowrap;
 }
-.hud-dmg.show {
-  opacity: 1;
+.dmg-num.kill {
+  color: var(--red);
+  font-size: 17px;
 }
 .hud-hit {
   position: absolute;
@@ -1439,14 +1473,15 @@ tr.me td {
   inset: 0;
   overflow: hidden;
 }
+/* target tag (src/game/Tag.ts): name, HP bar + cur/max, chevron down at the target; placed by its chevron tip */
 .tag {
   position: absolute;
   left: 0;
   top: 0;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 1px 5px;
-  background: rgba(18, 20, 18, 0.7);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform-origin: 50% 100%;
   white-space: nowrap;
 }
 .tag.enemy {
@@ -1454,6 +1489,67 @@ tr.me td {
 }
 .tag.friend {
   color: var(--blue-team);
+}
+.tag-box {
+  padding: 2px 5px 3px;
+  background: rgba(18, 20, 18, 0.7);
+}
+.tag-head {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.tag-fx {
+  color: var(--text-2);
+}
+.tag-fx:empty {
+  display: none;
+}
+.tag-hp {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+}
+.tag-bar {
+  width: 60px;
+  height: 3px;
+  background: var(--hull-0);
+}
+.tag-fill {
+  display: block;
+  height: 100%;
+  background: var(--green);
+}
+.tag-v {
+  color: var(--green);
+}
+.tag[data-level="warn"] .tag-fill {
+  background: var(--yellow);
+}
+.tag[data-level="warn"] .tag-v {
+  color: var(--yellow);
+}
+.tag[data-level="crit"] .tag-fill {
+  background: var(--red);
+}
+.tag[data-level="crit"] .tag-v {
+  color: var(--red);
+}
+.tag-chev {
+  width: 7px;
+  height: 7px;
+  margin-top: 1px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
 }
 
 /* ------------------------------------------------------------------ touch */
@@ -1653,7 +1749,6 @@ html[data-touch] .end-panel {
   .title-screen {
     padding: 4vh 6vw;
   }
-  .hangar-left,
   .hangar-right {
     top: 56px;
     width: 280px;
@@ -1663,4 +1758,34 @@ html[data-touch] .end-panel {
   .topbar {
     padding: 8px 14px;
   }
+}
+
+.menu-panel.death,
+.menu-panel.deploy {
+  width: min(780px, 94vw);
+  align-items: stretch;
+  text-align: center;
+}
+.menu-panel.deploy .stage-view {
+  height: min(32vh, 300px);
+}
+
+/* profiler overlay (F3): a recessed display, readouts only */
+.prof {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1000;
+  margin: 0;
+  padding: 8px 10px;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  pointer-events: none;
+  background: rgba(18, 20, 18, 0.88);
+  border: 1px solid var(--edge);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
 }
