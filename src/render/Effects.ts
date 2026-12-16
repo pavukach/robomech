@@ -87,9 +87,11 @@ export class Effects {
     const len = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
     if (len < 0.01) return;
     // lasers get a thicker, longer-lived beam as the class grows; seer beams are hair-thin
+    // (a rapid-fire laser, Laser-HY, is a stream of thin short beams instead)
     const laser = def.model === "laser";
-    const thick = S * (laser ? { light: 0.07, medium: 0.11, heavy: 0.2 }[def.cls] : def.model === "seer" ? 0.03 : 0.05);
-    const life = laser ? 0.12 + (def.cls === "heavy" ? 0.12 : 0) : 0.07;
+    const rapid = def.fireRate >= 8;
+    const thick = S * (laser ? (rapid ? 0.05 : { light: 0.07, medium: 0.11, heavy: 0.2 }[def.cls]) : def.model === "seer" ? 0.03 : 0.05);
+    const life = laser && !rapid ? 0.12 + (def.cls === "heavy" ? 0.12 : 0) : 0.07;
     const mat = this.take(hit === null ? "fade" : "add", def.color, 0.9);
     const m = new THREE.Mesh(hit === null ? CYL_FADE : CYL, mat);
     m.position.set(from[0], from[1], from[2]);

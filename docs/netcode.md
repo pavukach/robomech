@@ -45,8 +45,10 @@ Code: `src/content/rooms.ts`, `src/core/session.ts`, `src/net/transport.ts`, `sr
 
 - **One signalling connection** is opened on the title screen and kept: the lobby list, hosting and joining reuse it, so entering a room skips the handshake.
 - **Each room is a netlib lobby;** the host is the lobby's leader when a player joins. Netlib picks the room code.
-- **Fixed public rooms** (`rooms.ts`) are always listed. Entering one is a single atomic *join or create* on the server, matched by room id and bake hash: the first pilot creates the lobby and hosts it, everyone after joins it. A full one gets a second lobby.
-- **Custom rooms** are private (join by code) or **public** (listed after the fixed ones); that choice is made at creation. The host can change mode, map and limits in the room.
+- **Play Online** is the main way in, and has no room to choose (`Session.quickPlay`): it reads the room list for a moment and joins the **busiest public match with room** (a custom room only if its match is already on); with none, it opens an empty fixed room (a random one, so the map varies) and hosts it.
+- **Fixed public rooms** (`rooms.ts`) are entered with a single atomic *join or create* on the server, matched by room id and bake hash: the first pilot creates the lobby and hosts it, everyone after joins it. A full one gets a second lobby. **They have no lobby screen:** the host starts the match as soon as it is up and joiners are dropped into the running match.
+- **Matches never stop**, in any room: when one ends, everyone sees the scores with a countdown and a `LEAVE` button, and the next match starts `nextMatch` seconds later (`data/game.json`), **on the next map** of the list (in every room, locked public ones too, so the room advert changes with it). A custom room's lobby screen is only the wait before its first match.
+- **Custom rooms** (the smaller `Host` and `Join` buttons on the title) are private (join by code) or **public** (listed on the `Join` screen); that choice is made at creation. They have a lobby before the first match: the host can change map and time limit and starts it when everyone is ready.
 - **The lobby list** comes from the server, filtered to the same bake hash. The host keeps its lobby's status (name, mode, map, host, in game) in the lobby's custom data, updated only on change; the player count is netlib's own.
 - **Local mode** has no server: hosts broadcast adverts over `BroadcastChannel`, and a fixed room goes to whoever answers first, with a lower-id tie-break.
 
@@ -68,6 +70,7 @@ Code: `public/sw.js`, `public/manifest.webmanifest`, registration in `src/main.t
 
 ## Decisions
 
+- **"Simplify net play: you just join an online match":** the room browser became `Play Online` (public matches have no lobby and restart on their own); creating a room and joining by code moved behind two smaller buttons. A "platoon" option was mentioned but does not exist in the game; a private room is the closest thing (friends share a code).
 - **Netlib replaced Metered** for faster joins (one kept signalling connection, server-side atomic join-or-create) and a free lobby list, which made public custom rooms possible. The Metered code stays in `src/net/metered.ts`, unused.
 - **The host is the lobby leader when you join**, not whoever netlib elects later: without host migration, a new leader means the room is gone.
 - **Lobbies are filtered by bake hash**, so builds that would disagree on map pieces never meet. The join handshake checks it as well.

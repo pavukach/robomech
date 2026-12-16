@@ -47,7 +47,7 @@ Models are drawn around the gameplay data; they never set it.
 - **Ferret:** dasher. Low swept wedge with a sloped visor, twin booster nozzles at the back, human legs, Wisp's arm pods.
 - **Ibex:** jumper. Narrow chest, tall pistons on a back rack, long reverse-joint legs with a spring down each shin.
 - **Janus:** swapper. Bastion's legs, a visor on the front *and* the back, the top set on the roof, a back rack with a clamp per stowed top weapon.
-- **Bee-K:** a faceted ball (the torso's half height is its radius) split at the equator: the upper half, with the visor and the weapon sockets, turns with the torso; the lower half, with the equator stripe, keeps the legs' heading (`base` in the spec). It stands on four **spider legs**: each leaves a socket sunk into the ball a little below its centre, splayed diagonally (front pair forward and out, back pair back and out); the thigh rises to a knee above the equator and a long tapering shin reaches down and out to a claw tip. The side weapons sit high on the upper half, clear of the front knees; all weapons retract into the ball when it rolls.
+- **Bee-K:** a faceted ball (the torso's half height is its radius) split at the equator: the upper half, with the visor and the weapon sockets, turns with the torso; the lower half, with the equator stripe, keeps the legs' heading (`base` in the spec). It stands on four **spider legs**: each leaves a socket sunk into the ball a little below its centre, splayed diagonally (front pair forward and out, back pair back and out); the thigh rises to a knee a little above the socket and a long tapering shin reaches down and out to a claw tip. The side weapons sit high on the upper half, clear of the front knees; all weapons retract into the ball when it rolls.
 - **Goliath:** fortress. Wide hull with a sloped front plate, visor under a brow, chest turret socket, exhaust stacks, huge arm housings, thick legs.
 
 ## Animation
@@ -56,7 +56,7 @@ In a match the feet step on the real ground:
 
 - **Planted feet stay put** in the world (no sliding); a two-bone IK reaches each one, leaning the leg sideways when the foot is not under the hip, and the sole lies along the ground.
 - **A foot steps** once it drifts too far from its ideal spot: under its hip, led by the mech's velocity, so it lands half a step ahead. A ray down finds the landing; a spot too far up or down (a wall, a drop) falls back to under the hip.
-- **Gait:** the legs form two groups (left / right; diagonal pairs on Bee-K) that take turns: one only lifts while every foot is down, unless a foot is far off. Faster walking means quicker, longer steps.
+- **Gait:** the legs form two groups (left / right; diagonal pairs on Bee-K) that take turns: one only lifts while every foot is down, unless a foot is far off. Faster walking means quicker, longer steps, but a step never swings faster than a floor: a fast mech (Wisp, Ferret) takes longer strides instead, up to what its legs reach.
 - **The step is an arc** that clears the higher end by a lift that grows with the step, rising before it moves across when stepping up a ledge.
 - **The body adapts:** hips and torso sink a little so the lowest foot can still be reached. Render only: the sim's position and muzzles don't move.
 - **Hip joints** are per chassis (`hipJoints` in the spec, default one pair at `legX` facing forward). A joint may turn its leg's plane outward (`yaw`): the leg then steps and solves its IK in that plane, and without ground its walk cycle swings it about the vertical.
@@ -72,16 +72,16 @@ Models read `Pose.mode`. **Bee-K** rolled up: legs shrink into their sockets and
 
 ## NPC models
 
-`src/models/npcs.ts`: a tracked hull, turret and long gun (`tank`), or a cab and cargo box (`hauler`, with a cross and beacon on the engineer) sized from the NPC's hit box (so model and hitbox agree), and a parachute canopy with lines that shows while it drops. Viewer: `models.html?show=npcs` (turrets shown turned and raised).
+`src/models/npcs.ts`: one hull per `model` in `data/npcs.json`: `tank` (tracked hull; also the scout and siege), `sniper` (tank with stabilizer legs and a long gun), `hover` (skirt with a thruster at each corner), `drone` (quadcopter with rotor discs and a chin turret), `bot` (small four-legged walker), `bomber` (wedge with a charge and spikes), `hauler` (cab and cargo box, with a cross and beacon on the engineer), plus a parachute canopy that shows while it drops. Everything is sized from the NPC's hit box (so model and hit box agree): the **hull fills its box**, its top at twice the half height, and the turret and gun sit above it. Viewer: `models.html?show=npcs` (turrets shown turned and raised).
 
-A tank is three parts, nested hull → turret → gun: the **turret** yaws about its ring on the hull roof, the **gun** (barrel and mantlet) pitches about its trunnion at the turret front. The pivots and the gun length come from one place, `npcRig` in `src/content/npcs.ts`, which the sim also uses for the muzzle, so shells leave the drawn barrel. The renderer smooths turret yaw and gun pitch like the hull, and kicks the barrel back along its axis on each shot.
+An armed hull is three parts, nested hull → turret → gun: the **turret** yaws about its ring on the hull roof, the **gun** pitches about its trunnion. The trunnion sits **above the turret roof between two cheeks**, with a short breech behind it and a mantlet block in front, so the barrel stays clear at full elevation (no breech through the roof, no barrel through the hull). The pivots, the turret box, the barrel box and the gun length come from one place, `npcRig` in `src/content/npcs.ts`, which the sim also uses for the muzzle and the hit boxes, so shells leave the drawn barrel and shots hit the drawn turret. The renderer smooths turret yaw and gun pitch like the hull, and kicks the barrel back along its axis on each shot. Hover vehicles and flyers bob and lean into their movement.
 
 ## Weapon models
 
 | Model | Used by |
 |---|---|
 | `smg` | Needler |
-| `laser` | Laser, Laser-MX, Laser-HX |
+| `laser` | Laser, Laser-MX, Laser-HX, Laser-HY |
 | `seer` | Seer-S, Seer-M |
 | `revolver` | Sling |
 | `pod` | Salvo (2 × 2 missile box) |
@@ -109,4 +109,5 @@ Weapons that share a model differ only in class scale and barrel length. Weapons
 - **"Swapped weapons move instead of disappearing":** top weapons stand muzzle-up on a back rack (a quarter fold back that swings round the torso), arm weapons slide back and half-turn so the muzzle points rearwards. A shield plate has nothing to stow and stays beside its arm (it covers whether stowed or not, as before).
 - The silhouettes (scout / line / fortress, reverse-joint Wisp) were chosen in this remake.
 - **"Spider-like Bee-K legs, attached to the torso":** the legs moved from under the ball to sockets on it, with splayed leg planes (a rig feature any chassis can use). Since the legs are now fixed to the ball, the hips no longer pitch along the feet; the long legs reach instead. The legs reach well beyond the legs' hit box (`legBox`); that box was left as it is.
+- **"Bigger steps so fast mechs don't move their legs like crazy":** the swing time has a higher floor (the steps lengthen with speed instead), capped so a foot never lands beyond the leg's reach; the menu walk cycle follows the same rule. **Bee-K's knees** sit lower (a less steep thigh at rest).
 - **"Step properly on elevated places"** was read as planted feet with gait-coordinated stepping (not a faster walk cycle). Its constants are pure animation and live in `MechModel.ts`, not `data/`. A remote mech counts as airborne only when it is also well above the ground, so climbing a slope doesn't tuck its legs.

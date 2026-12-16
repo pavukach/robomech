@@ -1,10 +1,12 @@
 import * as THREE from "three";
 import { NPCS, npcRig, type NpcDef } from "../content/npcs";
-import { chuteModel, haulerModel, tankGun, tankHull, tankTurret } from "../models/npcs";
+import type { WeaponDef } from "../content/weapons";
+import { chuteModel, npcGun, npcHull, npcTurret } from "../models/npcs";
 import { Parts } from "../models/kit";
 import type { SnapNpc, SnapPick } from "../net/protocol";
-import { GROUPS_NPC, Q_STATIC, RAPIER } from "../sim/physics";
-import { lerpAngle, wrapAngle } from "../sim/kinematics";
+import { GROUPS_NPC, GROUPS_NPC_PART, Q_STATIC, RAPIER } from "../sim/physics";
+import { lerpAngle, wrapAngle, type HitBox } from "../sim/kinematics";
+import { boxQuat, npcBoxes } from "../sim/npcBoxes";
 import { meshes, Palette, type Built } from "./MechModel";
 import { Tag } from "../game/Tag";
 
@@ -18,8 +20,8 @@ function geo(n: NpcDef) {
       f(p, n);
       return p.build();
     };
-    const tank = n.model !== "hauler";
-    g = { tank: make(tank ? tankHull : haulerModel), turret: tank ? make(tankTurret) : null, gun: tank ? make(tankGun) : null, chute: make(chuteModel) };
+    const armed = !!npcRig(n);
+    g = { tank: make(npcHull), turret: armed ? make(npcTurret) : null, gun: armed ? make(npcGun) : null, chute: make(chuteModel) };
     geoCache.set(n.id, g);
   }
   return g;
@@ -45,7 +47,7 @@ function build(body: THREE.Group, def: NpcDef, pal: Palette): Arm | null {
   const g = geo(def);
   meshes(body, g.tank, pal);
   if (!g.turret || !g.gun) return null;
-  const rig = npcRig(def);
+  const rig = npcRig(def)!;
   const turret = new THREE.Group();
   turret.position.set(...rig.ring);
   meshes(turret, g.turret, pal);
@@ -80,7 +82,10 @@ interface View {
   body: THREE.Group;
   chute: THREE.Group;
   pal: Palette;
-  collider: RAPIER.Collider;
+  /** one collider per hit box (hull, turret, barrel), so aim and shots meet what is drawn */
+  colliders: RAPIER.Collider[];
+  /** smoothed ground velocity, for the lean of a hover vehicle or flyer */
+  vel: { x: number; z: number; lx: number; lz: number };
   tag: Tag;
   hp: number;
   to: { x: number; y: number; z: number; yaw: number };
@@ -92,6 +97,8 @@ interface View {
 /** the NPC tanks: smoothed towards the latest snapshot, with a collider so aim and shots can see them */
 export class NpcRender {
   private views = new Map<number, View>();
+  private buf: HitBox[] = [];
+  private t = 0;
   /** npc ids are offset in the collider owner map so they never match a pilot id */
   static readonly OWNER = 100000;
 
@@ -119,10 +126,14 @@ export class NpcRender {
         meshes(chute, g.chute, pal);
         root.add(body, chute);
         this.scene.add(root);
-        const collider = this.world.createCollider(RAPIER.ColliderDesc.cuboid(def.half[0], def.half[1], def.half[2]).setCollisionGroups(GROUPS_NPC));
-        this.owner.set(collider.handle, NpcRender.OWNER + id);
+        const colliders = npcBoxes(def, { x, y, z, yaw, aim, pitch }, []).map((b, i) => {
+          // the hull blocks the predicted mech like on the host; turret and barrel only catch aim rays
+          const c = this.world.createCollider(RAPIER.ColliderDesc.cuboid(b.h[0], b.h[1], b.h[2]).setCollisionGroups(i ? GROUPS_NPC_PART : GROUPS_NPC));
+          this.owner.set(c.handle, NpcRender.OWNER + id);
+          return c;
+        });
         const tag = new Tag(this.tags, def.name, "enemy");
-        v = { def, root, body, chute, pal, collider, tag, hp, to: { x, y, z, yaw }, fresh: true };
+        v = { def, root, body, chute, pal, colliders, vel: { x: 0, z: 0, lx: x, lz: z }, tag, hp, to: { x, y, z, yaw }, fresh: true };
         root.position.set(x, y, z);
         root.rotation.y = yaw;
         if (arm) {
@@ -144,8 +155,10 @@ export class NpcRender {
   }
 
   private remove(id: number, v: View) {
-    this.owner.delete(v.collider.handle);
-    this.world.removeCollider(v.collider, false);
+    for (const c of v.colliders) {
+      this.owner.delete(c.handle);
+      this.world.removeCollider(c, false);
+    }
     v.root.removeFromParent();
     v.pal.dispose();
     v.tag.remove();
@@ -153,6 +166,7 @@ export class NpcRender {
   }
 
   update(dt: number, camera: THREE.Camera, w: number, h: number) {
+    this.t += dt;
     const k = Math.min(1, dt * 14);
     const p = new THREE.Vector3();
     for (const v of this.views.values()) {
@@ -162,11 +176,11 @@ export class NpcRender {
       r.position.z += (v.to.z - r.position.z) * k;
       r.rotation.y = lerpAngle(r.rotation.y, v.to.yaw, k);
       const half = v.def.half;
-      v.collider.setTranslation({ x: r.position.x, y: r.position.y + half[1], z: r.position.z });
-      const s = Math.sin(r.rotation.y / 2);
-      v.collider.setRotation({ x: 0, y: s, z: 0, w: Math.cos(r.rotation.y / 2) });
-      if (!v.chute.visible) this.tilt(v, k);
       const a = v.arm;
+      if (!v.chute.visible) {
+        if (v.def.move === "ground") this.tilt(v, k);
+        else this.hover(v, dt, k);
+      }
       if (a) {
         // the turret holds its world heading while the hull turns under it
         a.aim = lerpAngle(a.aim, a.toAim, k);
@@ -176,6 +190,14 @@ export class NpcRender {
         a.gun.rotation.x = -a.pitch;
         a.barrel.position.z = -a.kick * a.recoil;
       }
+      // the hit boxes follow what is drawn: hull, turret and barrel
+      const boxes = npcBoxes(v.def, { x: r.position.x, y: r.position.y, z: r.position.z, yaw: r.rotation.y, aim: a ? a.aim : r.rotation.y, pitch: a ? a.pitch : 0 }, this.buf);
+      boxes.forEach((b, i) => {
+        const c = v.colliders[i];
+        if (!c) return;
+        c.setTranslation({ x: b.cx, y: b.cy, z: b.cz });
+        c.setRotation(boxQuat(b.yaw, b.pitch));
+      });
       // tag: name and health, its chevron just over the hull
       v.tag.set(v.hp, v.def.hp);
       v.tag.place(p.set(r.position.x, r.position.y + half[1] * 2.6, r.position.z), camera, w, h, v.hp > 0);
@@ -221,6 +243,34 @@ export class NpcRender {
     const lim = 0.6;
     v.body.rotation.x += (Math.max(-lim, Math.min(lim, pitch)) - v.body.rotation.x) * k;
     v.body.rotation.z += (Math.max(-lim, Math.min(lim, roll)) - v.body.rotation.z) * k;
+  }
+
+  /**
+   * A hover vehicle or flyer: it bobs a little on its cushion and leans into its movement (forward and sideways, with
+   * its smoothed ground speed), instead of following the ground. Render only.
+   */
+  private hover(v: View, dt: number, k: number) {
+    const r = v.root;
+    const vx = (r.position.x - v.vel.lx) / Math.max(dt, 1e-3);
+    const vz = (r.position.z - v.vel.lz) / Math.max(dt, 1e-3);
+    v.vel.lx = r.position.x;
+    v.vel.lz = r.position.z;
+    v.vel.x += (vx - v.vel.x) * Math.min(1, dt * 4);
+    v.vel.z += (vz - v.vel.z) * Math.min(1, dt * 4);
+    const yaw = r.rotation.y;
+    const fwd = v.vel.x * Math.sin(yaw) + v.vel.z * Math.cos(yaw);
+    const side = v.vel.x * Math.cos(yaw) - v.vel.z * Math.sin(yaw);
+    const fly = v.def.move === "fly";
+    const lean = fly ? 0.012 : 0.006;
+    const lim = fly ? 0.45 : 0.2;
+    v.body.rotation.x += (Math.max(-lim, Math.min(lim, fwd * lean)) - v.body.rotation.x) * k;
+    v.body.rotation.z += (Math.max(-lim, Math.min(lim, -side * lean)) - v.body.rotation.z) * k;
+    v.body.position.y = Math.sin(this.t * (fly ? 3 : 2) + r.position.x) * (fly ? 0.35 : 0.12);
+  }
+
+  /** the gun of an NPC (with its overrides), for drawing its shots */
+  gunOf(id: number): WeaponDef | null {
+    return this.views.get(id)?.def.def ?? null;
   }
 
   /** an NPC shot (fx "n"): kick its gun back */

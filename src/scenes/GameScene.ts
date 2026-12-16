@@ -103,7 +103,7 @@ export class GameScene implements Scene {
   private myInfo!: PlayerInfo;
   private myChassis!: ChassisDef;
   private myModel!: MechModel;
-  /** the fire group LMB (or RMB, swapped) currently fires; 1..GAME.fireGroups, selected with the number keys */
+  /** the fire group RMB (or LMB, swapped) currently fires; 1..GAME.fireGroups, selected with the number keys */
   private activeGroup = 1;
   private mover!: Mover;
   private st: MoveState = { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0, slow: 0, mode: 0, abHeld: false, rx: 0, rz: 0 };
@@ -211,7 +211,7 @@ export class GameScene implements Scene {
     this.unsubs.push(
       this.client.addCloseListener((reason) => {
         toast(reason, "error");
-        void this.toTitle(session.practice);
+        void this.toTitle();
       }),
     );
     if (import.meta.env.DEV) Object.assign(window, { __game: this, __session: session });
@@ -390,7 +390,7 @@ export class GameScene implements Scene {
     // other players' shots (and the NPCs')
     for (const f of s.fx) {
       if (f[0] === "n") {
-        const def = WEAPONS[f[1]];
+        const def = this.npcs.gunOf(f[2]) ?? WEAPONS[f[1]]; // the NPC's own gun (its shots may look and fly differently)
         if (def) this.fx.spawnProjectile(`n${f[2]}.${s.k}`, [f[3], f[4], f[5]], [f[6], f[7], f[8]], def, false);
         this.npcs.fired(f[2]);
         continue;
@@ -479,6 +479,7 @@ export class GameScene implements Scene {
     const raid = this.init.mode === "raid";
     this.hideDeathUi();
     const badges = medals(rows);
+    const next = h("span", { class: "lamp warn" }, "");
     this.hud.overlay(
       h(
         "div",
@@ -499,9 +500,18 @@ export class GameScene implements Scene {
           h("tr", null, h("th", null, "Pilot"), raid ? h("th", null, "Score") : null, h("th", null, "K"), h("th", null, "D"), h("th", null, "DMG")),
           ...rows.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), raid ? h("td", null, r.score) : null, h("td", null, r.kills), h("td", null, r.deaths), h("td", null, r.damage))),
         ),
-        h("span", { class: "lamp warn" }, "Returning to room"),
+        h("div", { class: "row end-foot" }, next, h("button", { class: "btn danger", onclick: () => void this.toTitle() }, "Leave")),
       ),
     );
+    // the host starts the next match after the same wait; its "start" replaces this scene
+    const until = performance.now() + GAME.nextMatch * 1000;
+    const tick = () => {
+      if (!next.isConnected) return;
+      const s = Math.max(0, Math.ceil((until - performance.now()) / 1000));
+      next.textContent = s > 0 ? `Next match ${s}` : "Next match";
+      if (s > 0) setTimeout(tick, 250);
+    };
+    tick();
   }
 
   private destroyPieces(ids: number[], origin: V3) {
@@ -558,8 +568,8 @@ export class GameScene implements Scene {
   private fixedTick() {
     const ax = this.input.axis();
     const btn = this.input.locked && !this.ended ? this.input.buttons : 0;
-    // one button fires the active group, the other fires every group (swappable in settings)
-    const [activeBtn, allBtn] = settings.swapFire ? [2, 1] : [1, 2];
+    // one button fires every group (LMB, the big touch button), the other the active group (swappable in settings)
+    const [activeBtn, allBtn] = settings.swapFire ? [1, 2] : [2, 1];
     const fire = ((btn & activeBtn ? groupBit(this.activeGroup) : 0) | (btn & allBtn ? F_GROUPS : 0)) & F_GROUPS;
     const jump = this.input.consumeJump() ? F_JUMP : 0;
     const reload = this.input.consumeReload();
@@ -909,7 +919,7 @@ export class GameScene implements Scene {
           ...[
             ["WASD", "Move"],
             ["Mouse", "Aim"],
-            ["LMB / RMB", settings.swapFire ? "Fire all / active group" : "Fire active group / all"],
+            ["LMB / RMB", settings.swapFire ? "Fire active group / all" : "Fire all / active group"],
             ["1–5", "Select active group"],
             ["R", "Reload"],
             ...(this.myChassis?.ability ? [["Space", this.myChassis.ability.name]] : []),
@@ -922,9 +932,7 @@ export class GameScene implements Scene {
           {
             class: "btn danger",
             onclick: () => {
-              const practice = session.practice;
-              session.leave();
-              void this.toTitle(practice);
+              void this.toTitle();
             },
           },
           session.client?.isHost && !session.practice ? "Close room" : "Leave match",
@@ -1038,15 +1046,11 @@ export class GameScene implements Scene {
     await this.app.go(new LobbyScene(this.app));
   }
 
-  private async toTitle(practice: boolean) {
+  /** the connection is gone, or the pilot left: back to the title, where the next match is one button */
+  private async toTitle() {
     session.leave();
-    if (practice) {
-      const { TitleScene } = await import("./TitleScene");
-      await this.app.go(new TitleScene(this.app));
-    } else {
-      const { LobbyScene } = await import("./LobbyScene");
-      await this.app.go(new LobbyScene(this.app));
-    }
+    const { TitleScene } = await import("./TitleScene");
+    await this.app.go(new TitleScene(this.app));
   }
 
   resize(w: number, hgt: number) {

@@ -9,7 +9,7 @@ export interface Settings {
   name: string;
   sensitivity: number; // 0.2 .. 3
   invertY: boolean;
-  /** swap the mouse buttons: LMB fires every group, RMB fires only the toggled ones */
+  /** swap the fire buttons: by default LMB (the big touch button) fires every weapon and RMB only the active group; swapped, the reverse */
   swapFire: boolean;
   /** render tier: auto picks low on touch devices and weak CPUs (src/core/quality.ts) */
   quality: "auto" | "low" | "high";

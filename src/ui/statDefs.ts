@@ -1,5 +1,6 @@
+import { GAME } from "../content/data";
 import { CHASSIS, HP_PARTS, type ChassisDef } from "../content/mechs";
-import { MIN_FALLOFF, burstDps, fires, refillTime, shotDamage, sustainedDps, WEAPONS, type WeaponDef } from "../content/weapons";
+import { MIN_FALLOFF, burstDps, clipDamage, fires, refillTime, shotDamage, sustainedDps, WEAPONS, type WeaponDef } from "../content/weapons";
 import type { CarouselItem, StatDef } from "./Carousel";
 
 const maxOf = (f: (w: WeaponDef) => number) => Math.max(...WEAPONS.map(f));
@@ -8,6 +9,8 @@ export const WEAPON_STATS: StatDef[] = [
   { key: "burst", label: "Burst DPS", max: maxOf(burstDps), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "dps", label: "DPS", max: maxOf(sustainedDps), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "clip", label: "Clip", max: maxOf((w) => w.clip), better: "high" },
+  { key: "alpha", label: "Clip dmg", max: maxOf((w) => (fires(w) && w.clip > 1 ? clipDamage(w) : 0)), better: "high", fmt: (v) => v.toFixed(0) },
+  { key: "empty", label: "Empties s", max: maxOf((w) => (fires(w) && w.clip > 1 ? w.clip / w.fireRate : 0)), better: "low", fmt: (v) => v.toFixed(1) },
   { key: "reload", label: "Reload s", max: maxOf(refillTime), better: "low", fmt: (v) => v.toFixed(1) },
   { key: "optimal", label: "Optimal m", max: maxOf((w) => w.optimal), better: "high" },
   { key: "range", label: "Max m", max: maxOf((w) => w.range), better: "high" },
@@ -36,6 +39,23 @@ function falloffFact(w: WeaponDef): string {
 }
 
 const pct = (v: number | undefined) => (v ? v * 100 : null);
+const n0 = (v: number) => String(Math.round(v));
+
+/** the effects of a weapon, in words */
+function effectFacts(w: WeaponDef): [string, string][] {
+  const f: [string, string][] = [];
+  if (w.slow) f.push(["Slow", `-${n0((1 - GAME.slowMul) * 100)}% speed for ${w.slow} s per hit`]);
+  if (w.mark) f.push(["Mark", `+${n0((w.mark.mul - 1) * 100)}% of your damage to it for ${w.mark.time} s`]);
+  if (w.splash) f.push(["Splash", `${w.splash} m, fading with distance`]);
+  if (w.kind === "shield") f.push(["Cover", "plate over the arm's side, takes hits first"]);
+  if (w.kind === "barrier") f.push(["Barrier", `soaks ${w.clip} damage, then ${w.reloadTime} s down`]);
+  const p = w.passive;
+  if (p?.armour) f.push(["Armour", `-${n0(p.armour * 100)}% damage to weapons and legs, -${n0(p.armour * GAME.armourTorso * 100)}% to torso`]);
+  if (p?.damage) f.push(["Damage", `+${n0(p.damage * 100)}% on every weapon`]);
+  if (p?.reload) f.push(["Reload", `${n0(p.reload * 100)}% faster reloads and recharges, not fire rate`]);
+  if (p?.speed || p?.turn) f.push(["Mobility", `+${n0((p.speed ?? 0) * 100)}% speed, +${n0((p.turn ?? 0) * 100)}% turning`]);
+  return f;
+}
 
 export function weaponItem(w: WeaponDef): CarouselItem<string> {
   const shoots = fires(w);
@@ -48,6 +68,8 @@ export function weaponItem(w: WeaponDef): CarouselItem<string> {
       burst: shoots ? burstDps(w) : null,
       dps: shoots ? sustainedDps(w) : null,
       clip: shoots ? w.clip : null,
+      alpha: shoots && w.clip > 1 ? clipDamage(w) : null,
+      empty: shoots && w.clip > 1 ? w.clip / w.fireRate : null,
       reload: shoots || w.kind === "barrier" ? refillTime(w) : null,
       optimal: shoots ? w.optimal : null,
       range: shoots ? w.range : null,
@@ -62,18 +84,21 @@ export function weaponItem(w: WeaponDef): CarouselItem<string> {
       reloadBonus: pct(w.passive?.reload),
       hp: w.hp,
     },
-    facts: shoots
-      ? [
-          ["Reload", reloadFact(w)],
-          ["Falloff", falloffFact(w)],
-          ["Delivery", w.kind === "hitscan" ? "Instant" : `Projectile ${w.projectileSpeed} m/s`],
-          ...(w.mark ? ([["Mark", `${w.mark.time} s`]] as [string, string][]) : []),
-        ]
-      : [
-          ["Type", w.kind === "shield" ? "Shield" : w.kind === "barrier" ? "Barrier" : "Passive"],
-          ...(w.kind === "barrier" ? ([["Recharge", `${w.refillRate}/s after ${w.refillDelay} s`]] as [string, string][]) : []),
-          ...(w.fit ? ([["Fits", "Shield mounts"]] as [string, string][]) : []),
-        ],
+    facts: [
+      ...(shoots
+        ? ([
+            ["Reload", reloadFact(w)],
+            ["Falloff", falloffFact(w)],
+            ["Delivery", w.kind === "hitscan" ? "Instant" : `Projectile ${w.projectileSpeed} m/s`],
+          ] as [string, string][])
+        : ([
+            ["Type", w.kind === "shield" ? "Shield" : w.kind === "barrier" ? "Barrier" : "Passive"],
+            ...(w.kind === "barrier" ? [["Recharge", `${w.refillRate}/s after ${w.refillDelay} s`]] : []),
+            ...(w.fit ? [["Fits", "Shield mounts"]] : []),
+          ] as [string, string][])),
+      // what the weapon does besides damage, spelled out: the stat rows only give a bare number
+      ...effectFacts(w),
+    ],
   };
 }
 
@@ -87,7 +112,7 @@ export const CHASSIS_STATS: StatDef[] = [
   { key: "torsoTurn", label: "Torso turn °/s", max: cmax((c) => (c.torsoTurnRate * 180) / Math.PI), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "torso", label: "Torso", max: cmax((c) => c.hp.torso), better: "high" },
   { key: "legs", label: "Legs", max: cmax((c) => c.hp.legs), better: "high" },
-  { key: "armour", label: "Armour", max: cmax(armour), better: "high" },
+  { key: "armour", label: "Total HP", max: cmax(armour), better: "high" },
   { key: "mounts", label: "Hardpoints", max: cmax((c) => c.mounts.length), better: "high" },
 ];
 

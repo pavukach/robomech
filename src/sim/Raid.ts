@@ -1,13 +1,18 @@
 import { NPCS, RAID, npcRig, type NpcDef } from "../content/npcs";
 import type { V3 } from "../content/mechs";
-import { RAPIER, createNpcKCC, GROUPS_NPC, Q_NPC_MOVE } from "./physics";
+import { RAPIER, createFlyKCC, createNpcKCC, GROUPS_NPC, npcMass, Q_NPC_MOVE } from "./physics";
 import { GAME } from "../content/data";
-import { DT, normalize, pointBoxDist, rayBox, angleDiff, approachAngle, wrapAngle, dirFrom, yawRotate, type HitBox } from "./kinematics";
+import { DT, normalize, pointBoxDist, rayBox, angleDiff, approachAngle, wrapAngle, dirFrom, type HitBox } from "./kinematics";
+import { npcBoxes, npcTrunnion } from "./npcBoxes";
 import { mods } from "./passives";
 import type { HostSim } from "./HostSim";
 import type { SnapNpc, SnapPick } from "../net/protocol";
 
-/** Raid mode (docs/raid.md): NPCs drop from the sky: tanks hunt the pilots, haulers wander harmlessly, engineers leave a repair pack. A destroyed pilot's remnant is score on the ground. */
+/**
+ * Raid mode (docs/raid.md): NPCs drop from the sky (or, flyers, arrive from above): armed ones hunt the pilots, suicide
+ * ones drive into them, haulers wander harmlessly, engineers leave a repair pack. A destroyed pilot's remnant is score
+ * on the ground.
+ */
 
 export interface Npc {
   id: number;
@@ -25,6 +30,8 @@ export interface Npc {
   /** still on its parachute */
   dropping: boolean;
   fireCd: number;
+  /** shots left in the volley it is firing */
+  burstLeft: number;
   target: number;
   retarget: number;
   stuck: number;
@@ -33,9 +40,14 @@ export interface Npc {
   /** unarmed NPCs drive between random waypoints (NaN: pick one) */
   wx: number;
   wz: number;
-  /** on the ground: its box, moved by the NPC character controller; and its fall speed */
+  /** on the ground: its box, moved by the NPC character controller; and its vertical speed */
   body: RAPIER.Collider | null;
   vy: number;
+  /** flyers: horizontal velocity, the way they circle their target (±1) and for how much longer */
+  vx: number;
+  vz: number;
+  orbit: number;
+  orbitT: number;
   /** seconds it has been pushing against something without getting anywhere */
   blocked: number;
 }
@@ -56,11 +68,13 @@ export class Raid {
   pickups = new Map<number, Pickup>();
   private nextId = 1;
   private wave = RAID.firstWave;
-  private box: HitBox = { comp: "torso", cx: 0, cy: 0, cz: 0, yaw: 0, h: [1, 1, 1] };
+  private boxes: HitBox[] = [];
   private kcc: RAPIER.KinematicCharacterController;
+  private flyKcc: RAPIER.KinematicCharacterController;
 
   constructor(private sim: HostSim) {
     this.kcc = createNpcKCC(sim.phys.world, RAID.climb, RAID.step);
+    this.flyKcc = createFlyKCC(sim.phys.world);
   }
 
   step(): void {
@@ -81,20 +95,31 @@ export class Raid {
     return Math.max(1, n);
   }
 
+  /** how much of the cap the NPCs alive take (small ones count less) */
+  private load(): number {
+    let s = 0;
+    for (const o of this.npcs.values()) s += o.type.cost;
+    return s;
+  }
+
   private spawnWave(): void {
     const cap = RAID.baseAlive + RAID.perPlayer * this.humans();
-    const [lo, hi] = RAID.waveSize;
-    let n = lo + Math.floor(Math.random() * (hi - lo + 1));
-    n = Math.min(n, cap - this.npcs.size);
-    if (n <= 0) return;
+    let room = cap - this.load();
+    const humans = this.humans();
+    // a hard limit on bodies too, and on each type (grows with the pilots), so no one kind can fill the field
+    let heads = RAID.headCap + RAID.headPerPlayer * humans - this.npcs.size;
+    const limit = (t: NpcDef) => (t.max === undefined ? Infinity : Math.round(t.max * (1 + 0.5 * (humans - 1))));
+    // a wave brings a budget of cost, not a number of picks: small NPCs mean many bodies, big ones few
+    const [lo, hi] = RAID.waveCost;
+    let budget = lo + Math.random() * (hi - lo);
     const alive = new Map<number, number>();
     for (const o of this.npcs.values()) alive.set(o.idx, (alive.get(o.idx) ?? 0) + 1);
     const half = this.sim.map.half - 40;
     const cx = (Math.random() * 2 - 1) * half;
     const cz = (Math.random() * 2 - 1) * half;
-    for (let i = 0; i < n; i++) {
-      // weighted pick among the types still under their own cap
-      const open = NPCS.map((t, k) => (t.max !== undefined && (alive.get(k) ?? 0) >= t.max ? 0 : t.weight));
+    while (budget > 0 && room > 0 && heads > 0) {
+      // weighted pick among the types still under their own cap and small enough for the room left
+      const open = NPCS.map((t, k) => ((alive.get(k) ?? 0) >= limit(t) || t.cost > room + 1e-6 ? 0 : t.weight));
       const total = open.reduce((a, b) => a + b, 0);
       if (total <= 0) return;
       let r = Math.random() * total;
@@ -103,35 +128,65 @@ export class Raid {
         r -= open[idx];
         if (r <= 0) break;
       }
-      alive.set(idx, (alive.get(idx) ?? 0) + 1);
-      const x = Math.max(-half, Math.min(half, cx + (Math.random() - 0.5) * 50));
-      const z = Math.max(-half, Math.min(half, cz + (Math.random() - 0.5) * 50));
-      const id = this.nextId++;
-      const yaw = Math.random() * Math.PI * 2 - Math.PI;
-      this.npcs.set(id, {
-        id,
-        type: NPCS[idx],
-        idx,
-        x,
-        y: this.sim.groundY(x, z) + RAID.dropHeight + Math.random() * 30,
-        z,
-        yaw,
-        aim: yaw,
-        pitch: 0,
-        hp: NPCS[idx].hp,
-        dropping: true,
-        fireCd: 1 + Math.random() * 2,
-        target: -1,
-        retarget: 0,
-        stuck: 0,
-        free: 0,
-        wx: NaN,
-        wz: NaN,
-        body: null,
-        vy: 0,
-        blocked: 0,
-      });
+      const t = NPCS[idx];
+      // a pack comes together, as many as the room and the type's own cap allow
+      const k = Math.max(1, Math.min(t.pack, Math.floor((room + 1e-6) / t.cost), limit(t) - (alive.get(idx) ?? 0), heads));
+      heads -= k;
+      room -= k * t.cost;
+      budget -= k * t.cost;
+      alive.set(idx, (alive.get(idx) ?? 0) + k);
+      const spread = k > 1 ? 14 : 50;
+      for (let j = 0; j < k; j++) {
+        const x = Math.max(-half, Math.min(half, cx + (Math.random() - 0.5) * spread));
+        const z = Math.max(-half, Math.min(half, cz + (Math.random() - 0.5) * spread));
+        this.spawnNpc(idx, x, z);
+      }
     }
+  }
+
+  private spawnNpc(idx: number, x: number, z: number): void {
+    const t = NPCS[idx];
+    const id = this.nextId++;
+    const yaw = Math.random() * Math.PI * 2 - Math.PI;
+    const fly = t.move === "fly";
+    const g = this.sim.groundY(x, z);
+    const n: Npc = {
+      id,
+      type: t,
+      idx,
+      x,
+      // flyers arrive already flying, high up; the rest parachute down
+      y: fly ? g + t.hover + 30 + Math.random() * 20 : g + RAID.dropHeight + Math.random() * 30,
+      z,
+      yaw,
+      aim: yaw,
+      pitch: 0,
+      hp: t.hp,
+      dropping: !fly,
+      fireCd: 1 + Math.random() * 2,
+      burstLeft: 0,
+      target: -1,
+      retarget: 0,
+      stuck: 0,
+      free: 0,
+      wx: NaN,
+      wz: NaN,
+      body: null,
+      vy: 0,
+      vx: 0,
+      vz: 0,
+      orbit: Math.random() < 0.5 ? 1 : -1,
+      orbitT: 1 + Math.random() * 3,
+      blocked: 0,
+    };
+    this.npcs.set(id, n);
+    if (fly) this.land(n);
+  }
+
+  /** from now on it is a box in the world, driven by a character controller */
+  private land(n: Npc): void {
+    n.body = this.sim.phys.world.createCollider(RAPIER.ColliderDesc.cuboid(...n.type.half).setCollisionGroups(GROUPS_NPC));
+    this.place(n);
   }
 
   // ------------------------------------------------------------------------ AI
@@ -144,16 +199,15 @@ export class Raid {
       if (n.y <= g) {
         n.y = g;
         n.dropping = false;
-        // landed: from now on it is a box in the world, driven by the character controller
-        n.body = this.sim.phys.world.createCollider(RAPIER.ColliderDesc.cuboid(...t.half).setCollisionGroups(GROUPS_NPC));
-        this.place(n);
+        this.land(n);
       }
       return;
     }
     // pick the nearest living pilot; the ones in sight first
     const armed = !!t.def;
+    const hunts = armed || !!t.suicide;
     n.retarget -= DT;
-    if (armed && n.retarget <= 0) {
+    if (hunts && n.retarget <= 0) {
       n.retarget = 0.6;
       n.target = -1;
       let best = Infinity;
@@ -168,7 +222,7 @@ export class Raid {
         }
       }
     }
-    const m = armed && n.target >= 0 ? this.sim.mechs.get(n.target) : undefined;
+    const m = hunts && n.target >= 0 ? this.sim.mechs.get(n.target) : undefined;
     let want = n.yaw;
     let go = false;
     let dist = Infinity;
@@ -179,26 +233,29 @@ export class Raid {
       want = Math.atan2(dx, dz);
       go = dist > t.hold;
     }
-    if (!armed) {
-      // harmless: drive between random points of the arena
-      if (!(Math.hypot(n.wx - n.x, n.wz - n.z) > 15)) {
-        const half = this.sim.map.half - 40;
-        n.wx = (Math.random() * 2 - 1) * half;
-        n.wz = (Math.random() * 2 - 1) * half;
-      }
+    if (!(m && m.alive) && (!hunts || t.move === "fly" || t.suicide)) {
+      // harmless, or nobody to hunt for a flyer or a suicide NPC: drive between random points of the arena
+      this.wander(n);
       want = Math.atan2(n.wx - n.x, n.wz - n.z);
       go = true;
     }
-    if (n.stuck > 0) {
-      // blocked: turn away and drive free for a moment
-      n.stuck -= DT;
-      want = n.free;
-      go = true;
+    if (t.move === "fly") this.flyStep(n, m && m.alive ? m : undefined, dist, want);
+    else {
+      if (n.stuck > 0) {
+        // blocked: turn away and drive free for a moment
+        n.stuck -= DT;
+        want = n.free;
+        go = true;
+      }
+      n.yaw = approachAngle(n.yaw, want, t.turn * DT);
+      const turnErr = Math.abs(angleDiff(want, n.yaw));
+      const step = go && turnErr < 1.0 ? t.speed * DT * (0.3 + 0.7 * Math.max(0, Math.cos(turnErr))) : 0;
+      this.drive(n, Math.sin(n.yaw) * step, Math.cos(n.yaw) * step);
     }
-    n.yaw = approachAngle(n.yaw, want, t.turn * DT);
-    const turnErr = Math.abs(angleDiff(want, n.yaw));
-    const step = go && turnErr < 1.0 ? t.speed * DT * (0.3 + 0.7 * Math.max(0, Math.cos(turnErr))) : 0;
-    this.drive(n, Math.sin(n.yaw) * step, Math.cos(n.yaw) * step);
+    if (t.suicide && this.touching(n)) {
+      this.detonate(n);
+      return;
+    }
     if (!t.def) {
       n.aim = n.yaw;
       return;
@@ -229,13 +286,73 @@ export class Raid {
     const aimErr = Math.max(Math.abs(angleDiff(wantAim, n.aim)), Math.abs(wantPitch - n.pitch));
     if (tp && dist <= t.range && aimErr < 0.05 && n.fireCd <= 0) {
       const d = dirFrom(n.aim, n.pitch);
-      const gl = npcRig(t).gun;
+      const gl = npcRig(t)!.gun;
       const o: V3 = [piv[0] + d[0] * gl, piv[1] + d[1] * gl, piv[2] + d[2] * gl];
       if (this.sim.los(o, tp)) {
-        n.fireCd = t.interval * (0.9 + Math.random() * 0.2);
+        // a volley fires `burst` shots a `burstGap` apart, then the pause
+        if (n.burstLeft <= 0) n.burstLeft = t.burst;
+        n.burstLeft--;
+        n.fireCd = n.burstLeft > 0 ? t.burstGap : t.interval * (0.9 + Math.random() * 0.2);
         this.fire(n, o, d);
       }
     }
+  }
+
+  /** pick a random point of the arena to head for, once the last one is reached (or there is none) */
+  private wander(n: Npc): void {
+    if (!(Math.hypot(n.wx - n.x, n.wz - n.z) > 15)) {
+      const half = this.sim.map.half - 40;
+      n.wx = (Math.random() * 2 - 1) * half;
+      n.wz = (Math.random() * 2 - 1) * half;
+    }
+  }
+
+  /**
+   * A flyer moves in any direction: it closes to its standoff distance, circles its target (flipping the way now and
+   * then, and when something is in its way) and keeps the hull turned to it. Its velocity eases, so it drifts a bit.
+   */
+  private flyStep(n: Npc, m: { st: { x: number; z: number } } | undefined, dist: number, want: number): void {
+    const t = n.type;
+    let vx: number;
+    let vz: number;
+    if (m) {
+      const d = Math.max(1e-3, dist);
+      const ux = (m.st.x - n.x) / d;
+      const uz = (m.st.z - n.z) / d;
+      const radial = Math.max(-1, Math.min(1, (d - t.hold) / 25));
+      n.orbitT -= DT;
+      if (n.orbitT <= 0) {
+        n.orbitT = 2 + Math.random() * 3;
+        n.orbit = -n.orbit;
+      }
+      vx = (ux * radial - uz * n.orbit * 0.7) * t.speed;
+      vz = (uz * radial + ux * n.orbit * 0.7) * t.speed;
+    } else {
+      vx = Math.sin(want) * t.speed * 0.5;
+      vz = Math.cos(want) * t.speed * 0.5;
+    }
+    const k = Math.min(1, 2.5 * DT);
+    n.vx += (vx - n.vx) * k;
+    n.vz += (vz - n.vz) * k;
+    n.yaw = approachAngle(n.yaw, m ? want : Math.atan2(n.vx, n.vz), t.turn * DT);
+    this.drive(n, n.vx * DT, n.vz * DT);
+  }
+
+  /** a suicide NPC touching any pilot goes off */
+  private touching(n: Npc): boolean {
+    const hz = n.type.half[2];
+    for (const m of this.sim.mechs.values()) {
+      if (!m.alive) continue;
+      const d = m.chassis.dims;
+      if (Math.hypot(m.st.x - n.x, m.st.z - n.z) < d.radius + hz * 1.4 && n.y < m.st.y + d.height && n.y + n.type.half[1] * 2 > m.st.y) return true;
+    }
+    return false;
+  }
+
+  private detonate(n: Npc): void {
+    const t = n.type;
+    this.sim.blast([n.x, n.y + t.half[1], n.z], t.blast!);
+    this.kill(n, -1);
   }
 
   /** put the NPC's box where the NPC is (the box's centre is half its height up) */
@@ -246,41 +363,79 @@ export class Raid {
   }
 
   /**
-   * Drive by (dx, dz) this tick with the character controller: it slides along walls, climbs slopes up to
-   * RAID.climb and ledges up to RAID.step, and rests on the ground with its whole box, so it rolls over a hole
-   * narrower than itself instead of dropping in. Gravity pulls it down when it drives off an edge. Getting nowhere
-   * for a moment counts as stuck: it turns away and drives free.
+   * Drive by (dx, dz) this tick with the character controller: it slides along walls and the hulls of others. A ground
+   * vehicle climbs slopes up to RAID.climb and ledges up to RAID.step, rests on the ground with its whole box (so it
+   * rolls over a hole narrower than itself instead of dropping in) and falls off an edge. A hover vehicle or flyer has no
+   * steps and no gravity: a spring holds its hull `hover` metres over the highest ground under and just ahead of it.
+   * Getting nowhere for a moment counts as stuck: it turns away and drives free (a flyer flips the way it circles).
    */
   private drive(n: Npc, dx: number, dz: number): void {
     const body = n.body;
     if (!body) return;
+    const t = n.type;
+    const ground = t.move === "ground";
     this.place(n);
-    n.vy -= GAME.gravity * DT;
-    this.kcc.computeColliderMovement(body, { x: dx, y: n.vy * DT, z: dz }, undefined, Q_NPC_MOVE);
-    const mv = this.kcc.computedMovement();
+    if (ground) n.vy -= GAME.gravity * DT;
+    else {
+      // height target: the highest ground here and half a second ahead, so it climbs a hill before it reaches it
+      const ax = n.x + (dx / DT) * 0.5;
+      const az = n.z + (dz / DT) * 0.5;
+      // looking down from just over the hull, so under a bridge it is the ground below that counts
+      const from = n.y + t.half[1] * 2 + 2;
+      const target = Math.max(this.sim.groundY(n.x, n.z, from), this.sim.groundY(ax, az, from)) + t.hover;
+      n.vy += ((target - n.y) * RAID.hoverSpring - n.vy * RAID.hoverDamp) * DT;
+    }
+    const kcc = ground ? this.kcc : this.flyKcc;
+    kcc.computeColliderMovement(body, { x: dx, y: n.vy * DT, z: dz }, undefined, Q_NPC_MOVE);
+    const mv = kcc.computedMovement();
+    const mx = mv.x;
+    const my = mv.y;
+    const mz = mv.z;
+    const grounded = kcc.computedGrounded();
+    // what it ran into gets shoved (reads the controller's collisions, then may reuse it: after the reads above)
+    this.sim.pushFrom(kcc, body, npcMass(t.half));
     const lim = this.sim.map.half - 6;
-    n.x = Math.max(-lim, Math.min(lim, n.x + mv.x));
-    n.y += mv.y;
-    n.z = Math.max(-lim, Math.min(lim, n.z + mv.z));
-    if (this.kcc.computedGrounded()) n.vy = 0;
+    n.x = Math.max(-lim, Math.min(lim, n.x + mx));
+    n.y += my;
+    n.z = Math.max(-lim, Math.min(lim, n.z + mz));
+    if (ground ? grounded : Math.abs(my) < Math.abs(n.vy * DT) * 0.5) n.vy = 0;
     if (n.y < -100) n.y = this.sim.groundY(n.x, n.z);
     this.place(n);
     const want = Math.hypot(dx, dz);
-    n.blocked = want > 0 && Math.hypot(mv.x, mv.z) < want * 0.3 ? n.blocked + DT : 0;
+    n.blocked = want > 0 && Math.hypot(mx, mz) < want * 0.3 ? n.blocked + DT : 0;
     if (n.blocked > 0.25 && n.stuck <= 0) {
       n.blocked = 0;
       n.stuck = 1.2;
       n.wx = NaN;
+      n.orbit = -n.orbit;
       n.free = wrapAngle(n.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.2 + Math.random()));
     }
   }
 
+  /** the NPC whose hull this is */
+  byCollider(c: RAPIER.Collider): Npc | undefined {
+    for (const n of this.npcs.values()) if (n.body === c) return n;
+    return undefined;
+  }
+
+  /** pushed by a mech or another NPC: slide along the ground with its own controller (no gravity step, no pushing on) */
+  shove(n: Npc, dx: number, dz: number): void {
+    const body = n.body;
+    if (!body) return;
+    this.place(n);
+    const kcc = n.type.move === "ground" ? this.kcc : this.flyKcc;
+    kcc.computeColliderMovement(body, { x: dx, y: 0, z: dz }, undefined, Q_NPC_MOVE);
+    const mv = kcc.computedMovement();
+    const lim = this.sim.map.half - 6;
+    n.x = Math.max(-lim, Math.min(lim, n.x + mv.x));
+    n.y += mv.y;
+    n.z = Math.max(-lim, Math.min(lim, n.z + mv.z));
+    this.place(n);
+  }
+
   /** the gun's pitch pivot in the world: the turret ring on the hull, then the trunnion on the turret */
   private trunnion(n: Npc): V3 {
-    const r = npcRig(n.type);
-    const a = yawRotate(r.ring, n.yaw);
-    const b = yawRotate(r.trunnion, n.aim);
-    return [n.x + a[0] + b[0], n.y + a[1] + b[1], n.z + a[2] + b[2]];
+    return npcTrunnion(n.type, n);
   }
 
   private fire(n: Npc, o: V3, aim: V3): void {
@@ -305,22 +460,19 @@ export class Raid {
 
   // ------------------------------------------------------------------ hit tests
 
-  private boxOf(n: Npc): HitBox {
-    const b = this.box;
-    b.cx = n.x;
-    b.cy = n.y + n.type.half[1];
-    b.cz = n.z;
-    b.yaw = n.yaw;
-    b.h = n.type.half;
-    return b;
+  /** the NPC's hit boxes now: hull, and for an armed one its turret and barrel (src/sim/npcBoxes.ts) */
+  private boxesOf(n: Npc): HitBox[] {
+    return npcBoxes(n.type, n, this.boxes);
   }
 
   /** nearest NPC along a ray, closer than `maxT` */
   ray(o: V3, dir: V3, maxT: number): { t: number; npc: Npc } | null {
     let best: { t: number; npc: Npc } | null = null;
     for (const n of this.npcs.values()) {
-      const t = rayBox(o, dir, this.boxOf(n), best ? best.t : maxT);
-      if (t >= 0 && t < (best ? best.t : maxT)) best = { t, npc: n };
+      for (const b of this.boxesOf(n)) {
+        const t = rayBox(o, dir, b, best ? best.t : maxT);
+        if (t >= 0 && t < (best ? best.t : maxT)) best = { t, npc: n };
+      }
     }
     return best;
   }
@@ -329,7 +481,8 @@ export class Raid {
   near(p: V3, r: number): { npc: Npc; d: number }[] {
     const out: { npc: Npc; d: number }[] = [];
     for (const n of this.npcs.values()) {
-      const d = pointBoxDist(p, this.boxOf(n));
+      let d = Infinity;
+      for (const b of this.boxesOf(n)) d = Math.min(d, pointBoxDist(p, b));
       if (d < r) out.push({ npc: n, d });
     }
     return out;
@@ -346,7 +499,8 @@ export class Raid {
     this.npcs.delete(n.id);
     if (n.body) this.sim.phys.world.removeCollider(n.body, false);
     const t = n.type;
-    this.sim.out.push({ to: null, msg: { t: "boom", x: n.x, y: n.y + t.half[1], z: n.z, r: t.half[2] * 1.6 } });
+    const r = t.suicide ? t.suicide.radius * 0.7 : t.half[2] * 1.6;
+    this.sim.out.push({ to: null, msg: { t: "boom", x: n.x, y: n.y + t.half[1], z: n.z, r } });
     if (t.drop === "heal") this.addPickup(n.x, this.sim.groundY(n.x, n.z) + 2, n.z, 0, 0);
     const m = this.sim.mechs.get(killer);
     if (m) {

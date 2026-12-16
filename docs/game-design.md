@@ -35,7 +35,7 @@ Mechs are giants: **10–20 m tall** (Wisp about 12, Bastion 15, Goliath 18). Ev
 
 ## Controls
 
-WASD move · mouse aim · LMB / RMB fire · 1–5 select the active fire group · R reload · Space ability · Tab scoreboard · Esc menu (the match keeps running). Fire buttons are explained in [weapons.md](weapons.md#fire-groups).
+WASD move · mouse aim · LMB fire all / RMB fire the active group · 1–5 select the active fire group · R reload · Space ability · Tab scoreboard · Esc menu (the match keeps running). Fire buttons are explained in [weapons.md](weapons.md#fire-groups).
 
 ## Decisions
 

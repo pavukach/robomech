@@ -45,16 +45,36 @@ Colour carries meaning. Don't use a status colour for decoration.
   - Comparison bars show the shared part in neutral grey. An improvement is a green segment; a regression is a red hatched segment.
 - **Selection:** an amber border plus an amber inset underline. Never a filled highlight.
 
+## Title
+
+`PLAY ONLINE` is the one big button: it puts the pilot in a public match with no room to choose ([netcode.md](netcode.md#rooms-and-signalling)). Under it, smaller: `HOST` and `JOIN` (private matches with friends, a code or a custom room), then `HANGAR`, `PRACTICE` and the settings. Leaving a match returns here.
+
+## Controls
+
+- **Toggle:** a switch (a square knob in a slot, amber and slid across when on), never a native checkbox.
+- **Slider:** a recessed slot with a handle that has the amber strip of a button.
+- **Number:** a stepper, the field between a `−` and a `+` button (they repeat while held, `src/ui/stepper.ts`); no native spinner.
+- **Choice:** a select with a flat chevron.
+
 ## Selection carousel
 
 Picking a mech or weapon opens a full-screen overlay:
 - **Centre:** the candidate model, which auto-spins. Dragging rotates it; auto-spin resumes after a pause. The hangar turntable behaves the same.
 - **Sides:** the previous and next options, fully opaque, smaller and set back, with arrow buttons beside them.
 - **Below:** the stats panel, showing values, the difference from the equipped item and comparison bars. Weapons also get a damage-over-distance chart: the equipped weapon is a dashed line, and the optimal and max ranges are marked.
-  - Weapon stats are the numbers from `data/weapons.json` plus the derived DPS values; chassis stats include both turn rates.
+  - Weapon stats are the numbers from `data/weapons.json` plus the derived DPS values and the clip's total damage and time to empty; chassis stats include both turn rates.
+  - **Effects are spelled out** as fact lines under the stats (slow strength and time, mark bonus, splash, armour split between weapons/legs and torso, barrier size), since a bare number does not say what it does.
   - The chart draws the weapon's real falloff shape; `OPT` and `MAX` markers merge when they coincide.
 - **Bottom:** a row of name chips, plus Cancel and Equip. An item that does not fit (a shield on a hardpoint without room) can be looked at but not picked: its chip is dimmed, `INCOMPATIBLE` shows and Equip is disabled.
 - **Stats show only what the item has.** A shield has no damage row, a passive has just its bonus and durability; comparison rows come from the item on show.
+
+## Loadout summary
+
+Under the hardpoints in the hangar, what the whole build brings, so weapons are judged together and not one at a time:
+- **Rows:** sustained DPS, burst DPS, total clip damage, DPS against a marked target (only with a designator), the distance band where the total is within a fifth of its peak, effective torso and leg HP (armour and barrier counted), shield plate durability, speed and turn rate. Passives are applied (damage, reload, armour, mobility).
+- **Graph:** total sustained DPS over distance, stacked by weapon in each weapon's colour, with the best-range band shaded and a colour legend. Weapons work at different ranges, so the shape (a close spike, a flat long tail) matters more than the number.
+- **Janus** has two weapon sets and only one is out at a time, so it gets one summary per set; passives and shields count only in the set that carries them.
+- Code: `src/ui/loadoutSummary.ts`.
 
 ## Preset choice
 
@@ -93,7 +113,7 @@ Code: `src/game/TouchControls.ts`, `src/core/touch.ts`, the `html[data-touch]` r
 - **Controls** (same switch styling as the rest of the HUD, amber when held). Buttons carry **icons, not words**; only the fire group buttons keep their digits.
   - Left side: a **fixed** move stick. It never moves; a thumb anywhere on the left part steers it relative to its centre.
   - Right side: drag anywhere to look.
-  - Bottom right: fire (active group, crosshair), all groups (crosshair in brackets), the ability (its own icon: jump, dash, roll, swap; recharging fills it from the bottom, amber while a toggle is on), reload. Swap fire in the menu swaps the icons.
+  - Bottom right: fire all (the big button, crosshair in brackets), the active group (crosshair), the ability (its own icon: jump, dash, roll, swap; recharging fills it from the bottom, amber while a toggle is on), reload. Swap fire in the menu swaps the icons.
   - **Fire buttons also aim.** They stay held while the finger is down, wherever it slides. Sliding off the point where it landed turns the view: the direction of the offset is the turn direction, its length the turn speed (a small dead zone, full speed at the rim). A ring at the landing point and a dot show the offset. So one thumb fires and aims at once.
   - Left edge: fire group buttons `1`–`5`. Top left: menu and scores (toggle).
   - Nothing overlaps: groups above the stick, the console between the stick and the fire cluster. Long presses never open the context menu.

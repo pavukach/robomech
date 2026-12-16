@@ -150,11 +150,14 @@ export const WEAPON_MODELS: Record<WeaponModel, WeaponSpec> = {
    * box, which sits behind the hardpoint. Sized for the medium arms that have the "shield" feature.
    */
   shield(p, _len, s) {
-    p.block("body", [0.16 * s, 1.5 * s, 1.7 * s], { at: [0.85 * s, 0.5 * s, -0.95 * s], taper: [1, 0.85], bevel: 0.05 * s });
-    p.block("dark", [0.2 * s, 1.0 * s, 1.2 * s], { at: [0.92 * s, 0.5 * s, -0.95 * s], bevel: 0.04 * s });
-    p.block("glow", [0.05 * s, 0.8 * s, 0.07 * s], { at: [0.98 * s, 0.5 * s, -0.95 * s] });
-    p.rod("metal", 0.05 * s, [0.3 * s, 0.5 * s, -0.5 * s], [0.8 * s, 0.5 * s, -0.6 * s]);
-    p.rod("metal", 0.05 * s, [0.3 * s, 0.5 * s, -1.3 * s], [0.8 * s, 0.5 * s, -1.2 * s]);
+    // the same size as the hit box (`cover` in data/weapons.json): a wall beside the whole side of the mech
+    p.block("body", [0.3 * s, 5.2 * s, 4.8 * s], { at: [1.04 * s, 0.5 * s, -0.95 * s], taper: [1, 0.9], bevel: 0.1 * s });
+    p.block("dark", [0.2 * s, 4.0 * s, 3.6 * s], { at: [1.2 * s, 0.5 * s, -0.95 * s], bevel: 0.06 * s });
+    p.block("glow", [0.06 * s, 3.2 * s, 0.1 * s], { at: [1.32 * s, 0.5 * s, -0.95 * s] });
+    for (const y of [-1.2, 0.5, 2.2]) {
+      p.rod("metal", 0.07 * s, [0.3 * s, y * s, -0.5 * s], [0.9 * s, y * s, -0.6 * s]);
+      p.rod("metal", 0.07 * s, [0.3 * s, y * s, -1.3 * s], [0.9 * s, y * s, -1.2 * s]);
+    }
   },
 
   /** barrier emitter: a squat housing under a ring and a dish */

@@ -20,7 +20,7 @@
 | `docs/game-design.md` | overview; points to the others |
 | `docs/mechs.md` | `src/content/mechs.ts`, `src/sim/movement.ts`, `data/mechs.json` |
 | `docs/weapons.md` | `src/content/weapons.ts`, `src/sim/weaponState.ts`, `src/sim/shots.ts`, `src/render/Effects.ts`, `data/weapons.json` |
-| `docs/raid.md` | `src/sim/Raid.ts`, `src/content/npcs.ts`, `src/render/Npcs.ts`, `src/models/npcs.ts`, `data/npcs.json`, `data/raid.json` |
+| `docs/raid.md` | `src/sim/Raid.ts`, `src/sim/npcBoxes.ts`, `src/content/npcs.ts`, `src/render/Npcs.ts`, `src/models/npcs.ts`, `data/npcs.json`, `data/raid.json` |
 | `docs/models.md` | `src/models/*`, `src/render/MechModel.ts` |
 | `docs/combat.md` | `src/sim/HostSim.ts`, `src/sim/shots.ts` (`weaponAim`), `src/scenes/GameScene.ts` |
 | `docs/destruction.md` | `scripts/bake/*`, `src/content/maps.ts`, `src/content/mapfile.ts`, `src/content/relief.ts`, `src/content/world.ts`, `src/sim/physics.ts`, destruction in `src/sim/HostSim.ts`, `src/render/MapRender.ts`, `src/render/Debris.ts`, `data/destruction.json` |

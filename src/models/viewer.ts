@@ -70,7 +70,7 @@ if (show === "weapons") {
     g.rotation.y = 0.6 + yaw;
     room.stage.add(g);
   });
-  label.textContent = NPCS.map((n) => `${n.name}: ${n.weapon ?? "unarmed"}, ${n.hp} hp`).join("\n");
+  label.textContent = NPCS.map((n) => `${n.name}: ${n.weapon ?? (n.suicide ? "suicide" : "unarmed")}, ${n.hp} hp`).join("\n");
   size = 22 * Math.max(1, NPCS.length / 3);
   centreY = 6;
 } else {

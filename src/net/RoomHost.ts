@@ -1,3 +1,4 @@
+import { GAME } from "../content/data";
 import { sanitizeLoadout, weaponFits } from "../content/loadout";
 import { prof } from "../core/profiler";
 import { CHASSIS } from "../content/mechs";
@@ -283,16 +284,22 @@ export class RoomHost {
 
   private scheduleLobby() {
     clearTimeout(this.endTimer);
-    this.endTimer = window.setTimeout(() => this.backToLobby(), 10000);
+    this.endTimer = window.setTimeout(() => this.nextMatch(), GAME.nextMatch * 1000);
   }
 
-  backToLobby() {
+  /** the score screen is over: tear down the match and start the next one */
+  nextMatch() {
     this.ticker.stop();
     this.sim?.dispose();
     this.sim = null;
     this.phase = "lobby";
     for (const p of this.players.values()) p.ready = p.host || !!p.bot;
-    this.broadcastRoom();
+    // the maps rotate: each match is on the next map of the list (locked public rooms too; the advert follows)
+    const at = MAPS.findIndex((m) => m.id === this.settings.map);
+    this.settings = { ...this.settings, map: MAPS[(at + 1) % MAPS.length].id };
+    // matches never stop: the next one follows the score screen (its "start" brings everyone along). The room
+    // screen is only the wait before a custom room's first match.
+    void this.startMatch();
   }
 
   // --------------------------------------------------------------- messaging

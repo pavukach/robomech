@@ -182,11 +182,13 @@ interface Leg {
 // Stepping tunables (animation only, so they stay in code). Lengths are in leg heights.
 /** half a step: how far ahead of its rest spot a foot lands while walking */
 const STEP_HALF = 0.42;
-/** step duration limits, s */
-const SWING_MIN = 0.1;
+/** step duration limits, s: the floor keeps a fast mech's legs from blurring (it takes longer steps instead) */
+const SWING_MIN = 0.2;
 const SWING_MAX = 0.3;
 /** standing still, a foot re-steps once it is this far from its rest spot */
 const STEP_IDLE = 0.15;
+/** longest step a fast mech takes: a foot lands at most about this far ahead of its hip */
+const STEP_REACH = 0.65;
 /** most the hips may sink so a low foot can still be reached */
 const MAX_DROP = 0.25;
 /** a landing spot further above or below the mech than this is retried under the hip */
@@ -405,7 +407,9 @@ export class MechModel {
   private step(pose: Pose, dt: number, ground: GroundFn) {
     const legH = this.c.dims.legH;
     const v = Math.hypot(this.vx, this.vz);
-    const T = clamp((STEP_HALF * legH) / Math.max(v, 0.01), SWING_MIN, SWING_MAX);
+    // a foot lands about v·T/2 ahead of its hip: as fast as the legs may swing, but no further than they reach
+    const vv = Math.max(v, 0.01);
+    const T = Math.min(clamp((STEP_HALF * legH) / vv, SWING_MIN, SWING_MAX), (2 * STEP_REACH * legH) / vv);
     const D = Math.max(STEP_IDLE * legH, v * T);
     const lead = T * 0.5;
     // feet in the air follow their arc; the landing is re-aimed while the step is young
@@ -528,7 +532,8 @@ export class MechModel {
     const dead = this.deadT > 0.001 ? this.deadT : 0;
     // walk cycle on top of the rest pose, for a level floor (no ground to plant on)
     let amp = Math.min(1, Math.abs(speed) / (this.c.speed * 0.6));
-    const stride = this.c.dims.legH * 1.1;
+    // fast mechs take longer strides rather than faster ones (the same floor as SWING_MIN on real ground)
+    const stride = Math.max(this.c.dims.legH * 1.1, Math.abs(speed) * SWING_MIN * 2);
     this.phase += (speed * dt * Math.PI) / stride;
     let bob = Math.abs(Math.sin(this.phase)) * 0.18 * amp;
 

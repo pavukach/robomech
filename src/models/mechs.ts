@@ -460,8 +460,8 @@ function beekJoints(c: ChassisDef): HipJoint[] {
 const BEEK_SPLAY = 1.0;
 
 const beek: MechSpec = {
-  // spider legs: the thigh rises from its socket to a knee above the ball's equator, the long shin reaches down and out
-  leg: { knee: 1, thigh: -2.3, shin: 2.02, ratio: 2.6, ankle: 0.22, dead: [-1.5, 2.6] },
+  // spider legs: the thigh rises from its socket to a knee a little above it, the long shin reaches down and out
+  leg: { knee: 1, thigh: -2.15, shin: 1.87, ratio: 2.6, ankle: 0.22, dead: [-1.5, 2.6] },
   hipJoints: beekJoints,
 
   hips(p, c) {

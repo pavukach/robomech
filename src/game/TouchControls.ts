@@ -148,9 +148,9 @@ export class TouchControls {
   setActive(on: boolean) {
     this.root.classList.toggle("hidden", !on);
     if (on) {
-      // button meaning follows the swap-fire setting (button 1 = LMB)
-      this.fireA.replaceChildren(icon(settings.swapFire ? "all" : "fire"));
-      this.fireB.replaceChildren(icon(settings.swapFire ? "fire" : "all"));
+      // button meaning follows the swap-fire setting (button 1 = LMB = the big button: all weapons unless swapped)
+      this.fireA.replaceChildren(icon(settings.swapFire ? "fire" : "all"));
+      this.fireB.replaceChildren(icon(settings.swapFire ? "all" : "fire"));
     } else {
       this.stickId = this.lookId = -1;
       this.aims = [];

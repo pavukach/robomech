@@ -6,7 +6,7 @@ import { chassis, HP_PARTS, PITCH_MAX, PITCH_MIN, type ChassisDef, type Componen
 import { falloff, weaponOrNull, type WeaponDef } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
 import { F_JUMP, type Fx, type GameMode, type HitMark, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type SnapMech, type Snapshot } from "../net/protocol";
-import { createKCC, createMechCollider, createWorld, destroyPieces, hitPiece, Q_STATIC, RAPIER, stepWorld, type PhysWorld } from "./physics";
+import { createKCC, createMechCollider, createWorld, destroyPieces, hitPiece, mechCapsule, mechMass, npcMass, Q_MOVE, Q_STATIC, RAPIER, stepWorld, type PhysWorld } from "./physics";
 import { stepMove, type MoveState, type Mover } from "./movement";
 import { DT, hitBoxes, lerpPose, normalize, pointBoxDist, rayBox, type Cover, type HitBox, type Pose } from "./kinematics";
 import { WeaponState, WState } from "./weaponState";
@@ -206,10 +206,11 @@ export class HostSim {
     m.history.length = 0;
   }
 
-  /** ground surface height at a point: the real one, since the ground is ordinary pieces, not a formula */
-  groundY(x: number, z: number): number {
-    const hit = this.phys.world.castRay(new RAPIER.Ray({ x, y: 300, z }, { x: 0, y: -1, z: 0 }), 700, true, undefined, Q_STATIC);
-    return hit ? 300 - hit.timeOfImpact : 0;
+  /** ground surface height at a point: the real one, since the ground is ordinary pieces, not a formula. `from`: look
+   *  down from this height (under a bridge or overhang: the ground below it, not the top) */
+  groundY(x: number, z: number, from = 300): number {
+    const hit = this.phys.world.castRay(new RAPIER.Ray({ x, y: from, z }, { x: 0, y: -1, z: 0 }), from + 400, true, undefined, Q_STATIC);
+    return hit ? from - hit.timeOfImpact : 0;
   }
 
   private pose(m: SimMech): Pose {
@@ -285,6 +286,7 @@ export class HostSim {
     if (!m.alive) return;
     const legsBroken = m.hp.legs <= 0;
     stepMove(m.mover, m.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0 }, legsBroken, DT, mods(m.chassis, m.weapons, m.st.mode));
+    this.pushFrom(m.mover.kcc, m.mover.collider, mechMass(m.chassis));
     m.pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, Number(cmd.p) || 0));
     this.shots.length = 0;
     stepWeapons(m.chassis, m.loadout, m.weapons, this.pose(m), cmd, m.info.id, DT, this.shots, m.st.mode);
@@ -435,6 +437,60 @@ export class HostSim {
     for (const [id, d] of hits) this.damagePiece(id, dmg * (1 - Math.max(0, d) / r), at);
   }
 
+  // -------------------------------------------------------------------- pushing
+
+  /**
+   * After a mover (mech or NPC) moved with its controller: whatever it ran into that moves too (another mech, an NPC
+   * hull) is shoved along the part of the move that was blocked, by the mover's share of the two masses. A big mech
+   * barely notices a crawler and shoves it aside; a light one leans on a siege tank in vain. Low hulls are stepped onto
+   * by the controller instead (no collision left over). Host only: the pushed mech's client gets it in its snapshot.
+   */
+  pushFrom(kcc: RAPIER.KinematicCharacterController, self: RAPIER.Collider, mass: number): void {
+    const n = kcc.numComputedCollisions();
+    if (!n) return;
+    const hits: [RAPIER.Collider, number, number][] = [];
+    for (let i = 0; i < n; i++) {
+      const c = kcc.computedCollision(i);
+      if (!c?.collider || c.collider === self) continue;
+      const r = c.translationDeltaRemaining;
+      if (r.x * r.x + r.z * r.z > 1e-8) hits.push([c.collider, r.x, r.z]);
+    }
+    // collected first: shoving the other one may use the same controller
+    const a = self.translation();
+    for (const [col, rx, rz] of hits) {
+      const b = col.translation();
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const dl = Math.hypot(dx, dz) || 1;
+      const into = (rx * dx + rz * dz) / dl; // the blocked part of the move, towards the other one
+      if (into <= 0) continue;
+      const o = [...this.mechs.values()].find((m) => m.alive && m.mover.collider === col);
+      const npc = o ? undefined : this.raid?.byCollider(col);
+      const other = o ? mechMass(o.chassis) : npc ? npcMass(npc.type.half) : 0;
+      if (!other) continue;
+      const k = (into * mass) / (mass + other) / dl;
+      if (o) this.shoveMech(o, dx * k, dz * k);
+      else if (npc) this.raid!.shove(npc, dx * k, dz * k);
+    }
+  }
+
+  /** move a mech sideways with its own controller (it still can't go through walls) */
+  private shoveMech(m: SimMech, dx: number, dz: number): void {
+    const cap = mechCapsule(m.chassis);
+    m.mover.collider.setTranslation({ x: m.st.x, y: m.st.y + cap.centerY, z: m.st.z });
+    m.mover.kcc.computeColliderMovement(m.mover.collider, { x: dx, y: 0, z: dz }, undefined, Q_MOVE);
+    const mv = m.mover.kcc.computedMovement();
+    m.st.x += mv.x;
+    m.st.z += mv.z;
+    m.mover.collider.setTranslation({ x: m.st.x, y: m.st.y + cap.centerY, z: m.st.z });
+  }
+
+  /** a suicide NPC goes off: splash that hurts pilots and structures (not other NPCs) */
+  blast(at: V3, def: WeaponDef): void {
+    this.splash(at, { owner: -1, mount: 0, def, pos: at, vel: [0, 0, 0], travelled: 0, lag: 0 }, null, null, 1);
+    this.flushDestroyed();
+  }
+
   // ------------------------------------------------------------------- damage
 
   /** a pilot's hit on an NPC: the damage bonus passive applies, the kill pays out (Raid.kill) */
@@ -503,12 +559,24 @@ export class HostSim {
     if (!t.alive || amount <= 0) return;
     if (attacker === t) return;
     if (attacker && this.cfg.mode === "tdm" && attacker.info.team === t.info.team) return;
+    // which part takes the hit: a weapon (an arm has no HP: its weapon is its health; a weapon's own box wears that
+    // weapon), the legs, or the torso (also where a hit on an offline weapon or destroyed legs ends up)
+    let weaponHit: WeaponState | null = null;
+    let part: HpPart = "torso";
+    const comp = zone.comp;
+    if (zone.mount !== undefined || comp === "larm" || comp === "rarm") {
+      const i = zone.mount ?? t.chassis.mounts.findIndex((m) => m.comp === comp);
+      const w = i >= 0 ? t.weapons[i] : null;
+      if (w && w.hp > 0) weaponHit = w;
+    } else if (comp === "legs" && t.hp.legs > 0) part = "legs";
     // modifiers: the attacker's damage bonus, the LKR mark on the target, the target's armour
+    // (all of it on weapons and legs, a share of it on the torso)
     if (attacker) {
       amount *= 1 + mods(attacker.chassis, attacker.weapons, attacker.st.mode).damage;
       if (t.mark && t.mark.by === attacker.info.id) amount *= t.mark.mul;
     }
-    amount *= 1 - mods(t.chassis, t.weapons, t.st.mode).armour;
+    const armour = mods(t.chassis, t.weapons, t.st.mode).armour;
+    amount *= 1 - (!weaponHit && part === "torso" ? armour * GAME.armourTorso : armour);
     // credited damage is what was actually removed (clamped), not the raw hit: no overkill inflation
     const credit = (applied: number, killed: boolean) => {
       if (attacker) attacker.damageDealt += applied;
@@ -529,21 +597,13 @@ export class HostSim {
       }
       if (amount <= 0) return;
     }
-    // the whole hit goes to the component that was hit. An arm has no HP: its weapon is its health.
-    // A weapon's own box (any mount) wears that weapon.
-    let part: HpPart;
-    const comp = zone.comp;
-    if (zone.mount !== undefined || comp === "larm" || comp === "rarm") {
-      const i = zone.mount ?? t.chassis.mounts.findIndex((m) => m.comp === comp);
-      const w = i >= 0 ? t.weapons[i] : null;
-      if (w && w.hp > 0) {
-        const applied = Math.min(amount, w.hp);
-        w.hp = Math.max(0, w.hp - amount);
-        credit(applied, false);
-        return;
-      }
-      part = "torso"; // weapon already offline: nothing left to hit, the shot passes to the torso
-    } else part = comp === "legs" && t.hp.legs > 0 ? "legs" : "torso";
+    // the whole hit goes to the component that was hit
+    if (weaponHit) {
+      const applied = Math.min(amount, weaponHit.hp);
+      weaponHit.hp = Math.max(0, weaponHit.hp - amount);
+      credit(applied, false);
+      return;
+    }
     const applied = Math.min(amount, t.hp[part]);
     t.hp[part] = Math.max(0, t.hp[part] - amount);
     const killed = part === "torso" && t.hp.torso <= 0;

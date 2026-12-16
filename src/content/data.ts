@@ -9,10 +9,14 @@ export interface GameData {
   /** number of fire groups a weapon can be assigned to */
   fireGroups: number;
   respawnTime: number;
+  /** seconds between a match ending (the score screen) and the next one starting in the same room */
+  nextMatch: number;
   /** default damage multiplier at max range */
   minFalloff: number;
   /** speed multiplier while slowed (IC-S) */
   slowMul: number;
+  /** share of passive armour that applies to hits on the torso (weapons and legs get all of it) */
+  armourTorso: number;
   /** mech models are drawn at this fraction of their real size and scaled up (docs/models.md) */
   mechScale: number;
   /** downward acceleration (m/s²) for mechs and debris */

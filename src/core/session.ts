@@ -5,6 +5,7 @@ import { RoomHost } from "../net/RoomHost";
 import { RoomClient } from "../net/RoomClient";
 import { createClientTransport, createDirectory, createHostTransport, openPublic, type ClientTransport, type HostTransport } from "../net/transport";
 import type { Channel } from "../net/channel";
+import type { RoomAdvert } from "../net/common";
 import type { RoomSettings } from "../net/protocol";
 import { PUBLIC_ROOMS, publicRoomSettings, type PublicRoom } from "../content/rooms";
 
@@ -46,6 +47,11 @@ class Session {
       this.client = new RoomClient(ch, true);
       this.client.join(settings.name, currentLoadout());
       if (conflict) setTimeout(yieldRoom, 0); // after the caller has wired up close listeners
+      else if (rs.fixed) {
+        // a public room has no lobby: its match starts at once and restarts when it ends, others join it live
+        await new Promise((r) => setTimeout(r, 30)); // after the host's own join has been handled
+        if (this.host === host) await host.startMatch();
+      }
       return this.client;
     } catch (e) {
       host.close();
@@ -71,6 +77,30 @@ class Session {
     const r = await openPublic(room);
     if ("ch" in r) return this.attachClient(r.client, r.ch);
     return this.startHost(publicRoomSettings(room), r.host, r.code);
+  }
+
+  /**
+   * Play online: join a running public match, the busiest one with room (a custom room only if its match is on), or if
+   * there is none open an empty public room and host it. No room to choose.
+   */
+  async quickPlay(): Promise<RoomClient> {
+    this.leave();
+    let ads: RoomAdvert[] = [];
+    const dir = createDirectory();
+    // the room list is a nicety: without it (offline, slow) we just open a room
+    await Promise.race([dir.start((l) => (ads = l)).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]);
+    dir.close();
+    const open = ads.filter((a) => a.players > 0 && a.players < a.max && (a.fixed || a.inGame)).sort((a, b) => b.players - a.players);
+    const best = open[0];
+    if (best) {
+      const fixed = PUBLIC_ROOMS.find((r) => r.code === best.fixed);
+      return fixed ? this.joinPublic(fixed) : this.joinRoom(best.code);
+    }
+    // nobody to join: a public room nobody is in, so the map varies
+    const taken = new Set(ads.map((a) => a.fixed));
+    const empty = PUBLIC_ROOMS.filter((r) => !taken.has(r.code));
+    const pool = empty.length ? empty : PUBLIC_ROOMS;
+    return this.joinPublic(pool[Math.floor(Math.random() * pool.length)]);
   }
 
   /** consume a pending auto-join */

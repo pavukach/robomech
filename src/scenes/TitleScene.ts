@@ -8,6 +8,7 @@ import { MechModel, PLAYER_COLORS } from "../render/MechModel";
 import { Showroom } from "../render/Showroom";
 import { netMode, warmUp } from "../net/transport";
 import { sanitizeLoadout } from "../content/loadout";
+import { stepper } from "../ui/stepper";
 
 export class TitleScene implements Scene {
   /** a menu: 30 frames a second is plenty */
@@ -52,6 +53,38 @@ export class TitleScene implements Scene {
       }
     };
 
+    // Play Online: no room to choose: join a running public match or open one (session.quickPlay)
+    let joining = false;
+    const playOnline = async () => {
+      if (joining) return;
+      joining = true;
+      const done = await showLoading();
+      try {
+        const client = await session.quickPlay();
+        // the match is already on (a public room starts at once): its start message follows the welcome
+        let unsub = () => {};
+        const init = client.lastInit ?? (await new Promise((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error("The match did not start")), 25000);
+          client.onStart = (i) => (clearTimeout(timer), resolve(i));
+          unsub = client.addCloseListener((reason) => (clearTimeout(timer), reject(new Error(reason))));
+        }));
+        unsub();
+        const { GameScene } = await import("./GameScene");
+        done();
+        await this.app.go(new GameScene(this.app, client, init as never));
+      } catch (e) {
+        done();
+        session.leave();
+        toast(String((e as Error).message ?? e), "error");
+      } finally {
+        joining = false;
+      }
+    };
+    const lobby = async (tab: "host" | "join") => {
+      const { LobbyScene } = await import("./LobbyScene");
+      void this.app.go(new LobbyScene(this.app, tab));
+    };
+
     const sens = h("input", { type: "range", min: "0.2", max: "3", step: "0.05", value: String(settings.sensitivity) }) as HTMLInputElement;
     sens.oninput = () => {
       settings.sensitivity = Number(sens.value);
@@ -89,21 +122,13 @@ export class TitleScene implements Scene {
           "div",
           { class: "panel menu" },
           h("label", { class: "field" }, h("span", { class: "label" }, "Callsign"), name),
+          h("button", { class: "btn primary big play", onclick: playOnline }, "Play Online"),
+          // private matches with friends: smaller, the public match above is the main thing
+          h("div", { class: "online-row" }, h("button", { class: "btn small", onclick: () => lobby("host") }, "Host"), h("button", { class: "btn small", onclick: () => lobby("join") }, "Join")),
           h(
             "button",
             {
-              class: "btn primary big",
-              onclick: async () => {
-                const { LobbyScene } = await import("./LobbyScene");
-                void this.app.go(new LobbyScene(this.app));
-              },
-            },
-            "Play Online",
-          ),
-          h(
-            "button",
-            {
-              class: "btn big",
+              class: "btn",
               onclick: async () => {
                 const { HangarScene } = await import("./HangarScene");
                 void this.app.go(new HangarScene(this.app));
@@ -111,7 +136,7 @@ export class TitleScene implements Scene {
             },
             "Hangar",
           ),
-          h("div", { class: "practice" }, h("button", { class: "btn", onclick: practice }, "Practice"), mapSel, h("span", { class: "label" }, "AI"), bots),
+          h("div", { class: "practice" }, mapSel, h("button", { class: "btn", onclick: practice }, "Practice"), h("span", { class: "label" }, "AI"), stepper(bots)),
           h(
             "details",
             { class: "settings" },

@@ -12,7 +12,7 @@ Code: `src/sim/` (shared by host and predicting client), `src/scenes/GameScene.t
 - An **offline weapon's box is gone**, like its model: shots pass on to whatever is behind it (the arm box still counts as above).
 - A **stowed** weapon (swap) keeps its box where it is stowed ([models.md](models.md#ability-animation)), so the stowed set shields the back and wears down.
 - A weapon at zero durability goes offline until respawn (HUD: `OFFLINE`).
-- **Order of modifiers** on a hit: the attacker's passive damage bonus, the LKR mark on the target (only the marker's damage), the target's passive armour; then a **barrier** (SH-HD) soaks what it can, and only the rest goes to the part ([weapons.md](weapons.md#support-weapons)).
+- **Order of modifiers** on a hit: the attacker's passive damage bonus, the LKR mark on the target (only the marker's damage), the target's passive armour (in full on weapons and legs, a share of it on the torso); then a **barrier** (SH-HD) soaks what it can, and only the rest goes to the part ([weapons.md](weapons.md#support-weapons)).
 - A **shield** (SH-LD) adds a hit box beside its arm: hits from that side land on it first and wear its durability, protecting the torso behind it. It stops covering once destroyed.
 - Friendly fire is off in team deathmatch; self-damage is off.
 - **Lag compensation:** hitscan, projectiles and splash test targets where the shooter saw them, capped. See [netcode.md](netcode.md#lag-compensation).

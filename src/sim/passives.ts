@@ -11,7 +11,7 @@ export interface Mods {
   reload: number;
 }
 
-const MAX_ARMOUR = 0.5;
+export const MAX_ARMOUR = 0.5;
 
 /** shared by host and predicting client: depends only on the loadout, weapon durability and the ability mode */
 export function mods(c: ChassisDef, weapons: (WeaponState | null)[], mode: number): Mods {

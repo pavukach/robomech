@@ -13,6 +13,7 @@ import { CarouselOverlay, type Showpiece } from "../ui/Carousel";
 import { CHASSIS_STATS, chassisItem, WEAPON_STATS, weaponItem } from "../ui/statDefs";
 import { damageCurve } from "../ui/damageCurve";
 import { mechPiece, PresetRail } from "../ui/presets";
+import { summaryView } from "../ui/loadoutSummary";
 
 function weaponPiece(id: string): Showpiece {
   const m = new WeaponModel(weapon(id));
@@ -91,6 +92,9 @@ export class HangarScene implements Scene {
             ),
           );
         }),
+        h("div", { class: "label sub" }, "Loadout"),
+        // Janus holds two weapon sets, only one of which is out at a time: each gets its own summary
+        ...(c.ability?.id === "swap" ? [0, 1] : [0]).map((mode) => summaryView(c, lo.weapons, mode, c.ability?.id === "swap" ? `Set ${mode + 1}` : undefined)),
       ),
     );
   }

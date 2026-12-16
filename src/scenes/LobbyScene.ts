@@ -5,11 +5,12 @@ import { session } from "../core/session";
 import { chassis } from "../content/mechs";
 import { RAID } from "../content/npcs";
 import { MAPS } from "../content/maps";
-import { PUBLIC_MAX_PLAYERS, PUBLIC_ROOMS, type PublicRoom } from "../content/rooms";
+import type { PublicRoom } from "../content/rooms";
 import { createDirectory, netMode, type Directory, type RoomAdvert } from "../net/transport";
 import type { MatchInit, RoomSettings, RoomState } from "../net/protocol";
 import type { RoomClient } from "../net/RoomClient";
 import { Showroom } from "../render/Showroom";
+import { stepper } from "../ui/stepper";
 
 const label = (t: string) => h("div", { class: "label" }, t);
 const field = (k: string, v: Node | string) => h("label", { class: "field" }, h("span", { class: "label" }, k), v);
@@ -26,7 +27,11 @@ export class LobbyScene implements Scene {
   private busy = false;
   private unsub: (() => void) | null = null;
 
-  constructor(private app: App) {}
+  /** `tab`: which half of the browser to show: join a room (by code, or a custom public one), or host a new one. Public matches are `Play Online` on the title. */
+  constructor(
+    private app: App,
+    private tab: "host" | "join" = "join",
+  ) {}
 
   enter() {
     this.app.ui.append(this.root);
@@ -43,32 +48,33 @@ export class LobbyScene implements Scene {
 
   private showBrowser() {
     const list = h("div", { class: "room-list" });
-    // fixed rooms are always listed (an empty one has no host and no advert); custom public rooms follow
+    // the public matches (fixed rooms) are Play Online's business; here are the rooms pilots made public
     const renderList = (ads: RoomAdvert[]) => {
-      const byFixed = new Map<string, RoomAdvert>();
-      for (const a of ads) if (a.fixed && !byFixed.has(a.fixed)) byFixed.set(a.fixed, a);
-      const row = (name: string, ad: RoomAdvert | undefined, mode: string, map: string, max: number, onJoin: () => void) =>
-        h(
-          "div",
-          { class: "room-item" },
-          h("b", null, name),
-          h("span", null, ad?.host ?? "—"),
-          h("span", null, mode.toUpperCase()),
-          h("span", null, mapName(map)),
-          h("span", { class: "mono" }, ad ? `${ad.players}/${max} ` : "Empty ", ad?.inGame ? h("span", { class: "lamp warn" }, "Live") : null),
-          h("button", { class: "btn primary", disabled: !!ad && ad.players >= max, onclick: onJoin }, ad ? "Join" : "Open"),
-        );
+      const custom = ads.filter((a) => !a.fixed);
       list.replaceChildren(
         h("div", { class: "room-item head" }, ...["Room", "Host", "Mode", "Map", "Pilots", ""].map((t) => h("span", { class: "label" }, t))),
-        ...PUBLIC_ROOMS.map((r) => row(r.name, byFixed.get(r.code), r.mode, r.map, PUBLIC_MAX_PLAYERS, () => this.joinPublic(r))),
-        ...ads.filter((a) => !a.fixed).map((a) => row(a.name, a, a.mode, a.map, a.max, () => this.join(a.code))),
+        ...custom.map((a) =>
+          h(
+            "div",
+            { class: "room-item" },
+            h("b", null, a.name),
+            h("span", null, a.host),
+            h("span", null, a.mode.toUpperCase()),
+            h("span", null, mapName(a.map)),
+            h("span", { class: "mono" }, `${a.players}/${a.max} `, a.inGame ? h("span", { class: "lamp warn" }, "Live") : null),
+            h("button", { class: "btn primary", disabled: a.players >= a.max, onclick: () => this.join(a.code) }, "Join"),
+          ),
+        ),
+        ...(custom.length ? [] : [h("div", { class: "empty" }, "No custom rooms")]),
       );
     };
     renderList([]);
-    this.directory = createDirectory();
-    this.directory.start(renderList).catch((e) => {
-      list.append(h("div", { class: "empty error" }, `Room status offline: ${(e as Error).message ?? e}`));
-    });
+    if (this.tab === "join") {
+      this.directory = createDirectory();
+      this.directory.start(renderList).catch((e) => {
+        list.append(h("div", { class: "empty error" }, `Room status offline: ${(e as Error).message ?? e}`));
+      });
+    }
 
     const code = h("input", { class: "input code", placeholder: "CODE", maxlength: "8" }) as HTMLInputElement;
     code.onkeydown = (e) => {
@@ -76,53 +82,42 @@ export class LobbyScene implements Scene {
     };
     const name = h("input", { class: "input", value: `${settings.name}'s room`, maxlength: "32" }) as HTMLInputElement;
     const map = h("select", { class: "input" }, ...MAPS.map((m) => h("option", { value: m.id }, m.name))) as HTMLSelectElement;
-    const max = h("select", { class: "input" }, ...[2, 3, 4, 5, 6, 7, 8].map((n) => h("option", { value: String(n) }, String(n)))) as HTMLSelectElement;
-    max.value = "8";
+    const max = h("input", { class: "input small", type: "number", min: "2", max: "8", value: "8" }) as HTMLInputElement;
     const listed = h("input", { type: "checkbox" }) as HTMLInputElement;
 
-    this.root.replaceChildren(
-      h("div", { class: "topbar" }, h("h1", null, "Multiplayer"), netLamp(), h("button", { class: "btn", onclick: () => this.toTitle() }, "Back")),
+    const joinPanels = [
+      h("div", { class: "panel" }, label("Join by code"), h("div", { class: "row" }, code, h("button", { class: "btn primary", onclick: () => code.value.trim() && this.join(code.value) }, "Join"))),
+      h("div", { class: "panel" }, label("Custom rooms"), list),
+    ];
+    const hostPanel = h(
+      "div",
+      { class: "panel" },
+      label("New room"),
+      field("Name", name),
+      field("Map", map),
+      field("Max pilots", stepper(max)),
+      field("Public", listed),
       h(
-        "div",
-        { class: "lobby-grid" },
-        h("div", { class: "panel" }, label("Public rooms"), list),
-        h(
-          "div",
-          { class: "col" },
-          h(
-            "div",
-            { class: "panel" },
-            label("Join by code"),
-            h("div", { class: "row" }, code, h("button", { class: "btn primary", onclick: () => code.value.trim() && this.join(code.value) }, "Join")),
-          ),
-          h(
-            "div",
-            { class: "panel" },
-            label("New room"),
-            field("Name", name),
-            field("Map", map),
-            field("Max pilots", max),
-            field("Public", listed),
-            h(
-              "button",
-              {
-                class: "btn primary big",
-                onclick: () =>
-                  this.create({
-                    name: name.value || "Room",
-                    mode: "raid",
-                    map: map.value,
-                    maxPlayers: Number(max.value),
-                    public: listed.checked,
-                    scoreLimit: 0,
-                    timeLimit: RAID.duration,
-                  }),
-              },
-              "Create & host",
-            ),
-          ),
-        ),
+        "button",
+        {
+          class: "btn primary big",
+          onclick: () =>
+            this.create({
+              name: name.value || "Room",
+              mode: "raid",
+              map: map.value,
+              maxPlayers: Math.max(2, Math.min(8, Number(max.value) || 8)),
+              public: listed.checked,
+              scoreLimit: 0,
+              timeLimit: RAID.duration,
+            }),
+        },
+        "Create & host",
       ),
+    );
+    this.root.replaceChildren(
+      h("div", { class: "topbar" }, h("h1", null, this.tab === "host" ? "Host a room" : "Join a room"), netLamp(), h("button", { class: "btn", onclick: () => this.toTitle() }, "Back")),
+      h("div", { class: "lobby-grid" }, ...(this.tab === "host" ? [hostPanel] : joinPanels)),
     );
   }
 
@@ -242,7 +237,7 @@ export class LobbyScene implements Scene {
         time.onchange = () => host.updateSettings({ timeLimit: Number(time.value) * 60 });
         settingsEl.replaceChildren(
           field("Map", map),
-          field("Time min", time),
+          field("Time min", stepper(time)),
           field("Access", `${s.public ? "Public" : "Private"} · ${s.maxPlayers} max`),
         );
       } else {
@@ -269,8 +264,7 @@ export class LobbyScene implements Scene {
     client.onStart = (init) => void this.toGame(client, init);
     this.unsub = client.addCloseListener((reason) => {
       toast(reason, "error");
-      session.leave();
-      void this.app.go(new LobbyScene(this.app));
+      void this.toTitle();
     });
 
     this.root.replaceChildren(
@@ -293,10 +287,7 @@ export class LobbyScene implements Scene {
           "button",
           {
             class: "btn danger",
-            onclick: () => {
-              session.leave();
-              void this.app.go(new LobbyScene(this.app));
-            },
+            onclick: () => void this.toTitle(),
           },
           client.isHost ? "Close room" : "Leave",
         ),

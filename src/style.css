@@ -244,17 +244,133 @@ h1 {
   text-transform: uppercase;
   letter-spacing: 0.3em;
 }
+select.input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 26px;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
 select.input option {
   background: var(--hull-1);
 }
+
+/* a toggle is a switch: a square knob in a slot, amber and slid across when on */
 input[type="checkbox"] {
-  accent-color: var(--amber);
-  width: 16px;
-  height: 16px;
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 18px;
+  margin: 0;
+  background: var(--hull-0);
+  border: 1px solid var(--edge-hi);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+  cursor: pointer;
 }
+input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--text-2);
+  transition: transform 0.12s, background 0.12s;
+}
+input[type="checkbox"]:checked {
+  border-color: var(--amber);
+}
+input[type="checkbox"]:checked::after {
+  transform: translateX(18px);
+  background: var(--amber);
+}
+input[type="checkbox"]:focus-visible {
+  outline: 1px solid var(--amber);
+  outline-offset: 2px;
+}
+
+/* a slider: a recessed slot with a handle that has an amber strip, like a button */
 input[type="range"] {
-  accent-color: var(--amber);
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--hull-0);
+  border: 1px solid var(--edge);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 11px;
+  height: 18px;
+  margin-top: -8px;
+  background: var(--hull-3);
+  border: 1px solid var(--edge-hi);
+  border-left: 3px solid var(--amber);
+  border-radius: 2px;
+}
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: var(--hull-0);
+  border: 1px solid var(--edge);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 8px;
+  height: 16px;
+  background: var(--hull-3);
+  border: 1px solid var(--edge-hi);
+  border-left: 3px solid var(--amber);
+  border-radius: 2px;
+}
+input[type="range"]:focus-visible {
+  outline: 1px solid var(--amber);
+  outline-offset: 2px;
+}
+
+/* a number is a stepper: the field between a minus and a plus (src/ui/stepper.ts), no native spinner */
+input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.stepper {
+  display: inline-flex;
+  align-items: stretch;
+}
+.stepper .input {
+  width: 48px;
+  text-align: center;
+  border-radius: 0;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+.stepper .btn {
+  padding: 0 10px;
+  border-radius: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge-hi) var(--hull-0);
 }
 
 /* indicator lamp: square light + label */
@@ -398,11 +514,24 @@ input[type="range"] {
   grid-template-columns: 90px 1fr;
   margin: 0;
 }
-.practice {
+.btn.big.play {
+  padding: 16px 14px;
+  font-size: 18px;
+}
+.online-row {
   display: grid;
-  grid-template-columns: auto 1fr auto 56px;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.practice {
+  /* the map on its own row, so its name is always readable; then Practice, and the AI count */
+  display: grid;
+  grid-template-columns: 1fr auto auto;
   gap: 6px;
   align-items: center;
+}
+.practice > select {
+  grid-column: 1 / -1;
 }
 .settings summary {
   cursor: pointer;
@@ -786,6 +915,51 @@ input[type="range"] {
   display: block;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--edge);
+}
+/* hangar loadout summary */
+.hangar-right {
+  max-height: calc(100vh - 90px);
+  overflow-y: auto;
+}
+.sum {
+  margin-top: 8px;
+}
+.sum-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 4px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.sum-row b {
+  font-family: var(--font-mono);
+  font-weight: normal;
+  color: var(--text);
+}
+.sum .dmg-curve {
+  margin-top: 8px;
+}
+.dmg-curve .layer {
+  stroke: none;
+  opacity: 0.55;
+}
+.sum-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.sum-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
 }
 
 /* lobby */
@@ -1901,4 +2075,8 @@ html[data-touch] .end-panel {
   font-size: 11px;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
+}
+.end-foot {
+  justify-content: space-between;
+  margin-top: 12px;
 }

@@ -35,18 +35,21 @@ export function initPhysics(): Promise<void> {
 // collision groups: membership in high 16 bits, filter in low 16 bits
 export const G_STATIC = 0x1;
 export const G_MECH = 0x4;
-/** NPCs: on the host they drive with a character controller (blocked by the world, mechs and each other); on a client
- * they are proxies for aim rays. Mechs are never blocked by them (a mech's movement is predicted, an NPC's is not). */
+/** NPC hulls: solid to everyone. On the host they drive with a character controller and push and are pushed (HostSim.push);
+ * on a client they stand where the NPC is drawn, so the predicted mech is blocked by (or steps onto) them too. */
 export const G_NPC = 0x8;
+/** an NPC's turret and barrel: hit by shots and aim rays, never in anyone's way (the host moves only the hull) */
+export const G_NPC_PART = 0x10;
 const groups = (member: number, filter: number) => ((member << 16) | filter) >>> 0;
 export const GROUPS_STATIC = groups(G_STATIC, 0xffff);
 export const GROUPS_MECH = groups(G_MECH, G_STATIC | G_MECH | G_NPC);
-export const GROUPS_NPC = groups(G_NPC, G_STATIC | G_NPC);
+export const GROUPS_NPC = groups(G_NPC, G_STATIC | G_MECH | G_NPC);
+export const GROUPS_NPC_PART = groups(G_NPC_PART, G_STATIC);
 /** query filters */
 export const Q_STATIC = groups(0xffff, G_STATIC);
-export const Q_STATIC_MECH = groups(0xffff, G_STATIC | G_MECH | G_NPC);
-/** character controller movement: mechs against the world and each other */
-export const Q_MOVE = groups(G_MECH, G_STATIC | G_MECH);
+export const Q_STATIC_MECH = groups(0xffff, G_STATIC | G_MECH | G_NPC | G_NPC_PART);
+/** character controller movement: mechs against the world, each other and NPC hulls (low ones are stepped onto) */
+export const Q_MOVE = groups(G_MECH, G_STATIC | G_MECH | G_NPC);
 /** NPC movement: against the world, mechs and other NPCs */
 export const Q_NPC_MOVE = groups(G_NPC, G_STATIC | G_MECH | G_NPC);
 
@@ -58,6 +61,14 @@ export function createNpcKCC(world: RAPIER.World, climbDeg: number, step: number
   kcc.enableSnapToGround(step);
   kcc.setMaxSlopeClimbAngle((climbDeg * Math.PI) / 180);
   kcc.setMinSlopeSlideAngle(((climbDeg + 10) * Math.PI) / 180);
+  kcc.setSlideEnabled(true);
+  return kcc;
+}
+
+/** hover vehicles and flyers: no steps and no snapping to the ground, they slide along whatever they hit (their height is a spring, Raid.ts) */
+export function createFlyKCC(world: RAPIER.World): RAPIER.KinematicCharacterController {
+  const kcc = world.createCharacterController(0.1);
+  kcc.setUp({ x: 0, y: 1, z: 0 });
   kcc.setSlideEnabled(true);
   return kcc;
 }
@@ -191,4 +202,13 @@ export function createKCC(world: RAPIER.World, c: ChassisDef): RAPIER.KinematicC
   kcc.setSlideEnabled(true);
   void c;
   return kcc;
+}
+
+/** push weights: a mech by its capsule's volume, an NPC by its hull box's (only their ratio matters) */
+export function mechMass(c: ChassisDef): number {
+  const r = c.dims.radius;
+  return Math.PI * r * r * c.dims.height;
+}
+export function npcMass(half: readonly number[]): number {
+  return 8 * half[0] * half[1] * half[2];
 }

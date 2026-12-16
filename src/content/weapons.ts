@@ -134,9 +134,10 @@ export function burstDps(w: WeaponDef): number {
 }
 
 /** damage per second over a full cycle: empty the clip, then wait for the refill */
-export function sustainedDps(w: WeaponDef): number {
-  if (w.reload === "partial" && w.overheat === false) return shotDamage(w) * Math.min(w.fireRate, w.refillRate ?? 1);
-  if (w.clip === 1) return burstDps(w); // every shot is followed by its own reload
+export function sustainedDps(w: WeaponDef, speed = 1): number {
+  // `speed`: the loader bonus (LDR-M), which speeds up reloads and recharges but not the rate of fire
+  if (w.reload === "partial" && w.overheat === false) return shotDamage(w) * Math.min(w.fireRate, (w.refillRate ?? 1) * speed);
+  if (w.clip === 1) return shotDamage(w) / Math.max(w.reloadTime / speed, 1 / w.fireRate); // every shot is followed by its own reload
   const empty = (w.clip - 1) / w.fireRate;
-  return clipDamage(w) / (empty + w.reloadTime);
+  return clipDamage(w) / (empty + w.reloadTime / speed);
 }
