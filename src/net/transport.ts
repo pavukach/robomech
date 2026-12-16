@@ -28,8 +28,16 @@ export interface ConnectOptions {
   discoverMs?: number;
 }
 
+/** after a host handoff: we host now (on this transport, adopting the room), or here is the link to the new host */
+export type Handoff = { host: HostTransport } | { ch: Channel };
+
 export interface ClientTransport {
   connect(code: string, opts?: ConnectOptions): Promise<Channel>;
+  /**
+   * The host is gone: wait for the room's next host (docs/netcode.md#host-handoff). Rejects when none turns up in time.
+   * When we are the one, this transport is spent (without leaving the room) and the returned host transport takes over.
+   */
+  handoff(timeoutMs: number): Promise<Handoff>;
   close(): void;
 }
 

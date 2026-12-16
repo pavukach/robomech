@@ -93,8 +93,15 @@ export interface Snapshot {
   time: number; // seconds remaining
 }
 
+/** back after a host handoff: the pilot id it had, the last input the old host applied, and its own full state */
+export interface Resume {
+  id: number;
+  seq: number;
+  me?: Snapshot["me"];
+}
+
 export type ClientMsg =
-  | { t: "join"; name: string; loadout: Loadout; bake: string } // bake: BAKE_HASH, peers must share piece ids
+  | { t: "join"; name: string; loadout: Loadout; bake: string; resume?: Resume } // bake: BAKE_HASH, peers must share piece ids
   | { t: "ready"; v: boolean }
   | { t: "team"; v: 0 | 1 }
   | { t: "loadout"; loadout: Loadout }

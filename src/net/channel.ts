@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { decodeMsg, encodeMsg } from "./codec";
+import { decodeMsg, encodeMsg, type Link } from "./codec";
+import { SnapDecoder, SnapEncoder } from "./snapshot";
 
 export interface LinkStats {
   /** ms, from the ICE candidate pair; null until the browser has measured it */
@@ -9,7 +10,10 @@ export interface LinkStats {
 }
 
 /** Duplex message link between a client and the host. */
-export abstract class Channel {
+export abstract class Channel implements Link {
+  /** snapshot delta state of this end of the link (codec.ts): what we sent and had acked, what we decoded */
+  readonly enc = new SnapEncoder();
+  readonly dec = new SnapDecoder();
   private handler: ((msg: any, rel: boolean) => void) | null = null;
   private queue: [any, boolean][] = [];
   private closeHandlers: (() => void)[] = [];
@@ -66,8 +70,8 @@ class MemChannel extends Channel {
   private post(msg: unknown, rel: boolean) {
     if (this.closed) return;
     // round-trip through the wire format so the host's own player sees exactly what remote players see
-    const bin = encodeMsg(msg);
-    const copy = bin ? decodeMsg(bin) : JSON.parse(JSON.stringify(msg));
+    const bin = encodeMsg(msg, this);
+    const copy = bin ? decodeMsg(bin, this.other) : JSON.parse(JSON.stringify(msg));
     queueMicrotask(() => this.other.deliver(copy, rel));
   }
   close(): void {
@@ -101,7 +105,7 @@ export class DcChannel extends Channel {
     dc.binaryType = "arraybuffer";
     dc.onmessage = (e) => {
       try {
-        this.deliver(typeof e.data === "string" ? JSON.parse(e.data) : decodeMsg(e.data as ArrayBuffer), rel);
+        this.deliver(typeof e.data === "string" ? JSON.parse(e.data) : decodeMsg(e.data as ArrayBuffer, this), rel);
       } catch {
         /* ignore malformed */
       }
@@ -115,14 +119,20 @@ export class DcChannel extends Channel {
   }
 
   sendRel(msg: unknown): void {
-    if (this.rel?.readyState === "open") send(this.rel, msg);
+    if (this.rel?.readyState === "open") this.send(this.rel, msg);
   }
 
   sendUnrel(msg: unknown): void {
     const dc = this.unrel;
     if (dc?.readyState !== "open") return;
     if (dc.bufferedAmount > 256 * 1024) return; // congestion: drop
-    send(dc, msg);
+    this.send(dc, msg);
+  }
+
+  private send(dc: RTCDataChannel, msg: unknown) {
+    const bin = encodeMsg(msg, this);
+    if (bin) dc.send(bin);
+    else dc.send(JSON.stringify(msg));
   }
 
   async stats(): Promise<LinkStats | null> {
@@ -158,8 +168,3 @@ export async function pcStats(pc: RTCPeerConnection): Promise<LinkStats | null> 
   };
 }
 
-function send(dc: RTCDataChannel, msg: unknown) {
-  const bin = encodeMsg(msg);
-  if (bin) dc.send(bin);
-  else dc.send(JSON.stringify(msg));
-}

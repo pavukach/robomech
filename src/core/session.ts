@@ -87,8 +87,21 @@ class Session {
     this.leave();
     let ads: RoomAdvert[] = [];
     const dir = createDirectory();
-    // the room list is a nicety: without it (offline, slow) we just open a room
-    await Promise.race([dir.start((l) => (ads = l)).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]);
+    // the room list is a nicety: without it (offline, slow) we just open a room. Wait for the first list, not for
+    // `start` (local mode's returns before any room answers), then a moment more for the others answering with it
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 2500);
+      let first = true;
+      dir
+        .start((l) => {
+          ads = l;
+          if (!first) return;
+          first = false;
+          clearTimeout(timer);
+          setTimeout(resolve, 300);
+        })
+        .catch(() => {});
+    });
     dir.close();
     const open = ads.filter((a) => a.players > 0 && a.players < a.max && (a.fixed || a.inGame)).sort((a, b) => b.players - a.players);
     const best = open[0];
@@ -112,9 +125,45 @@ class Session {
 
   private attachClient(t: ClientTransport, ch: Channel): RoomClient {
     this.transport = t;
-    this.client = new RoomClient(ch, false);
-    this.client.join(settings.name, currentLoadout());
-    return this.client;
+    const c = new RoomClient(ch, false);
+    this.client = c;
+    c.onLost = () => this.handoff(c);
+    c.join(settings.name, currentLoadout());
+    return c;
+  }
+
+  /**
+   * The host left mid-match (docs/netcode.md#host-handoff): follow the room's next host, or become it and carry the
+   * match on from our own state. False when there is none (the room is closed then).
+   */
+  private async handoff(c: RoomClient): Promise<boolean> {
+    const t = this.transport;
+    if (!t || this.client !== c || !c.lastInit || !c.lastSnap) return false;
+    try {
+      const r = await t.handoff(10000);
+      if (this.client !== c) return false; // left meanwhile
+      if ("ch" in r) {
+        c.rebind(r.ch, false, settings.name, currentLoadout());
+        return true;
+      }
+      this.transport = null;
+      const init = c.lastInit;
+      const rs: RoomSettings = c.room?.settings ?? { name: "Room", mode: init.mode, map: init.map, maxPlayers: 8, public: false, scoreLimit: init.scoreLimit, timeLimit: init.timeLimit };
+      const directory = rs.public ? createDirectory() : null;
+      void directory?.start(null).catch(() => {});
+      const host = new RoomHost(c.room?.code ?? "", rs, r.host, directory);
+      this.host = host;
+      try {
+        c.rebind(await host.resume(c), true, settings.name, currentLoadout());
+      } catch (e) {
+        host.close();
+        this.host = null;
+        throw e;
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async startPractice(map: string, bots: number): Promise<RoomClient> {

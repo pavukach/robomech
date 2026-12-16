@@ -9,7 +9,7 @@ import { PUBLIC_MAX_PLAYERS, type PublicRoom } from "../content/rooms";
 import { Channel, pcStats, type LinkStats } from "./channel";
 import { decodeMsg, encodeMsg } from "./codec";
 import { sanitizeAdvert, withTimeout, type RoomAdvert } from "./common";
-import type { ClientTransport, ConnectOptions, Directory, HostTransport } from "./transport";
+import type { ClientTransport, ConnectOptions, Directory, Handoff, HostTransport } from "./transport";
 
 /** any UUID works; every build that should meet in the same lobbies must share it */
 const GAME_ID = (import.meta.env.VITE_NETLIB_GAME_ID as string | undefined)?.trim() || "2b32c282-06f1-4c5a-bc18-4ee588539723";
@@ -103,7 +103,7 @@ class NetlibLink extends Channel {
   private post(channel: string, msg: unknown) {
     if (this.closed) return;
     try {
-      this.net.send(channel, this.peer.id, encodeMsg(msg) ?? JSON.stringify(msg));
+      this.net.send(channel, this.peer.id, encodeMsg(msg, this) ?? JSON.stringify(msg));
     } catch {
       /* channel not open (yet / anymore) */
     }
@@ -112,7 +112,7 @@ class NetlibLink extends Channel {
   receive(data: unknown, rel: boolean) {
     try {
       if (typeof data === "string") this.deliver(JSON.parse(data), rel);
-      else if (data instanceof ArrayBuffer) this.deliver(decodeMsg(data), rel);
+      else if (data instanceof ArrayBuffer) this.deliver(decodeMsg(data, this), rel);
     } catch {
       /* ignore malformed */
     }
@@ -192,6 +192,10 @@ export class NetlibClient implements ClientTransport {
   private offs: (() => void)[] = [];
   private net: Network | null = null;
   private link: NetlibLink | null = null;
+  /** the lobby leader as we last heard: the host */
+  private leader: string | null = null;
+  /** waiting for a leader change or a peer to connect */
+  private waiters: (() => void)[] = [];
 
   async connect(code: string, opts: ConnectOptions = {}): Promise<Channel> {
     const net = await network();
@@ -209,39 +213,80 @@ export class NetlibClient implements ClientTransport {
   attach(net: Network, leader: string | undefined, timeoutMs = 15000): Promise<Channel> {
     this.net = net;
     if (!leader || leader === net.id) return Promise.reject(new Error("Room has no host"));
-    const ready = new Promise<Channel>((resolve, reject) => {
-      const open = (peer: Peer) => {
-        if (peer.id !== leader || this.link) return;
-        this.link = new NetlibLink(net, peer);
-        resolve(this.link);
-      };
-      this.offs.push(
-        on(net, "connected", open),
-        on(net, "disconnected", (peer) => {
-          if (peer.id !== leader) return;
-          if (this.link) this.link.fireClose();
-          else reject(new Error("Host unreachable"));
-        }),
-        // the host left and netlib elected someone else: the room is gone
-        on(net, "leader", (l) => {
-          if (l !== leader) this.link?.fireClose();
-        }),
-        on(net, "message", (peer, channel, data) => {
-          if (peer.id === leader) this.link?.receive(data, channel === "reliable");
-        }),
-      );
-      const p = net.peers.get(leader);
-      if (p && isOpen(p)) open(p);
-    });
-    return withTimeout(ready, timeoutMs, "Host unreachable").catch((e) => {
+    this.leader = leader;
+    const poke = () => this.waiters.splice(0).forEach((f) => f());
+    this.offs.push(
+      on(net, "connected", poke),
+      on(net, "disconnected", (peer) => {
+        if (this.link && peer.id === this.link.peer.id) this.link.fireClose();
+        poke();
+      }),
+      // the host left and netlib elected someone else: our link is done, a handoff may follow
+      on(net, "leader", (l) => {
+        this.leader = l;
+        if (this.link && this.link.peer.id !== l) this.link.fireClose();
+        poke();
+      }),
+      on(net, "message", (peer, channel, data) => {
+        const link = this.link;
+        if (link && !link.closed && peer.id === link.peer.id) link.receive(data, channel === "reliable");
+      }),
+    );
+    return withTimeout(this.linkToLeader(), timeoutMs, "Host unreachable").catch((e) => {
       this.close();
       throw e;
     });
   }
 
+  /** once the leader's peer connection is open, it is our link */
+  private linkToLeader(): Promise<Channel> {
+    return new Promise((resolve) => {
+      const check = () => {
+        const net = this.net;
+        if (!net) return;
+        const p = this.leader ? net.peers.get(this.leader) : undefined;
+        if (p && isOpen(p)) resolve((this.link = new NetlibLink(net, p)));
+        else this.waiters.push(check);
+      };
+      check();
+    });
+  }
+
+  async handoff(timeoutMs: number): Promise<Handoff> {
+    const net = this.net;
+    if (!net) throw new Error("Not in a room");
+    const old = this.link?.peer.id;
+    this.link = null;
+    // a new leader: netlib elects one when the old one leaves the lobby
+    await withTimeout(
+      new Promise<void>((resolve) => {
+        const check = () => {
+          const cur = net.currentLeader;
+          if (cur && cur !== this.leader) this.leader = cur;
+          if (this.leader && this.leader !== old) resolve();
+          else this.waiters.push(check);
+        };
+        check();
+      }),
+      timeoutMs,
+      "No new host",
+    );
+    if (this.leader === net.id) {
+      const code = net.currentLobby;
+      if (!code) throw new Error("Room gone");
+      // we host it now: stop listening as a client, but stay in the lobby
+      this.offs.forEach((f) => f());
+      this.offs = [];
+      this.net = null;
+      return { host: new NetlibHost({ adopt: code }) };
+    }
+    return { ch: await withTimeout(this.linkToLeader(), timeoutMs, "New host unreachable") };
+  }
+
   close() {
     this.offs.forEach((f) => f());
     this.offs = [];
+    this.waiters = [];
     this.link?.fireClose();
     this.link = null;
     void this.net?.leave().catch(() => {});

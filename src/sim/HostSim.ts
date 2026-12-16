@@ -232,6 +232,64 @@ export class HostSim {
     return t < h[0].tick ? h[0].pose : h[h.length - 1].pose;
   }
 
+  // ------------------------------------------------------------- host handoff
+
+  /**
+   * Carry on a match from the last snapshot this peer had, after the host left (docs/netcode.md#host-handoff). The
+   * players are added first. Lost: shells in flight, wear on standing pieces, other pilots' ammo and weapon timers
+   * (each pilot's own come back with `resumePilot`). `elapsed`: ticks since that snapshot, so the clock goes on.
+   */
+  restore(s: Snapshot, scores: ScoreEntry[], destroyed: number[], elapsed: number): void {
+    this.tick = s.k + Math.max(0, Math.round(elapsed));
+    this.timeLeft = s.time;
+    const ids = destroyed.filter((id) => !this.destroyed.has(id));
+    for (const id of ids) this.destroyed.add(id);
+    if (ids.length) destroyPieces(this.phys, ids);
+    const byId = new Map(scores.map((e) => [e.id, e]));
+    for (const [id, x, y, z, ly, ty, pitch, flags, hpT, hpL, off, respawn, score] of s.m) {
+      const m = this.mechs.get(id);
+      if (!m) continue;
+      const c = m.chassis;
+      const alive = !!(flags & 1);
+      m.st = { x, y, z, legYaw: ly, torsoYaw: ty, vy: 0, grounded: false, jumpCd: 0, slow: 0, mode: (flags >> 1) & 1, abHeld: false, rx: 0, rz: 0 };
+      m.pitch = pitch;
+      m.alive = alive;
+      m.respawn = respawn;
+      m.hp = { torso: hpT, legs: hpL };
+      m.mark = null;
+      m.weapons = c.mounts.map((_, i) => {
+        const w = weaponOrNull(m.loadout.weapons[i]);
+        if (!w) return null;
+        const ws = new WeaponState(w);
+        if (off & (1 << i)) ws.hp = 0;
+        return ws;
+      });
+      m.score = score;
+      const e = byId.get(id);
+      if (e) {
+        m.kills = e.kills;
+        m.deaths = e.deaths;
+        m.damageDealt = e.damage;
+      }
+      m.history.length = 0;
+      m.mover.collider.setEnabled(alive);
+      m.mover.collider.setTranslation({ x, y: y + mechCapsule(c).centerY, z });
+    }
+    this.raid?.restore(s.npc, s.pk);
+  }
+
+  /** a pilot back after a handoff: its own exact state (its `me`) and the last input the old host had applied */
+  resumePilot(id: number, seq: number, me: Snapshot["me"] | undefined): void {
+    const m = this.mechs.get(id);
+    if (!m) return;
+    if (Number.isFinite(seq)) m.lastSeq = seq;
+    m.queue = [];
+    if (!me || !m.alive || ![me.x, me.y, me.z, me.ly, me.ty, me.vy].every(Number.isFinite)) return;
+    m.st = { ...m.st, x: me.x, y: me.y, z: me.z, legYaw: me.ly, torsoYaw: me.ty, vy: me.vy, grounded: !!(me.g & 1), abHeld: !!(me.g & 2), mode: (me.g >> 2) & 1, jumpCd: me.jc, slow: me.sl, rx: me.rx, rz: me.rz };
+    if (Array.isArray(me.w)) m.weapons.forEach((w, i) => w && Array.isArray(me.w[i]) && me.w[i].length && w.load(me.w[i]));
+    m.mover.collider.setTranslation({ x: me.x, y: me.y + mechCapsule(m.chassis).centerY, z: me.z });
+  }
+
   // --------------------------------------------------------------------- step
 
   step(): void {
@@ -334,7 +392,7 @@ export class HostSim {
       }
     }
     let npcTarget: Npc | null = null;
-    const nh = this.raid?.ray(s.origin, s.dir, best);
+    const nh = this.raid?.ray(s.origin, s.dir, best, Math.max(this.tick - REWIND_MAX, Math.min(this.tick, Number(rt) || this.tick)));
     if (nh) {
       best = nh.t;
       target = null;
@@ -379,7 +437,7 @@ export class HostSim {
         }
       }
       let npcTarget: Npc | null = null;
-      const nh = p.owner >= 0 ? this.raid?.ray(p.pos, dir, Math.min(best, len)) : null; // NPC shells fly through NPCs
+      const nh = p.owner >= 0 ? this.raid?.ray(p.pos, dir, Math.min(best, len), this.tick - p.lag) : null; // NPC shells fly through NPCs
       if (nh) {
         best = nh.t;
         target = null;
@@ -411,7 +469,7 @@ export class HostSim {
 
   private splash(at: V3, p: Projectile, owner: SimMech | null, direct: SimMech | null, mul: number, directNpc: Npc | null = null): void {
     const r = p.def.splash!;
-    if (this.raid && p.owner >= 0) for (const { npc, d } of this.raid.near(at, r)) if (npc !== directNpc) this.damageNpc(npc, p.def.damage * mul * 0.6 * (1 - d / r), owner);
+    if (this.raid && p.owner >= 0) for (const { npc, d } of this.raid.near(at, r, this.tick - p.lag)) if (npc !== directNpc) this.damageNpc(npc, p.def.damage * mul * 0.6 * (1 - d / r), owner);
     for (const o of this.mechs.values()) {
       if (o === direct || !o.alive) continue;
       let bestD = Infinity;
@@ -451,7 +509,8 @@ export class HostSim {
     const hits: [RAPIER.Collider, number, number][] = [];
     for (let i = 0; i < n; i++) {
       const c = kcc.computedCollision(i);
-      if (!c?.collider || c.collider === self) continue;
+      // the map's own pieces (the usual obstacle, every tick of a slide along the ground) are neither mech nor NPC
+      if (!c?.collider || c.collider === self || this.phys.pieceByHandle.has(c.collider.handle)) continue;
       const r = c.translationDeltaRemaining;
       if (r.x * r.x + r.z * r.z > 1e-8) hits.push([c.collider, r.x, r.z]);
     }
@@ -771,8 +830,11 @@ export class HostSim {
     return [...this.mechs.keys()].map((id) => this.mechView(id)!);
   }
 
-  snapshotFor(id: number): Snapshot {
-    const m = this.mechs.get(id);
+  /**
+   * What every recipient's snapshot has in common: the mechs, NPCs and pickups. Built once per snapshot tick and handed
+   * to `snapshotFor`, which adds what is the recipient's own; the codec quantizes it once for all (docs/netcode.md).
+   */
+  sharedSnapshot(): Pick<Snapshot, "k" | "m" | "npc" | "pk" | "time"> {
     const mechs: SnapMech[] = [];
     for (const o of this.mechs.values()) {
       mechs.push([
@@ -791,16 +853,18 @@ export class HostSim {
         Math.round(o.score),
       ]);
     }
-    const snap: Snapshot = {
-      t: "s",
+    return {
       k: this.tick,
-      a: m?.lastSeq ?? -1,
       m: mechs,
-      fx: this.fx.filter((f) => f.owner !== id).map((f) => f.fx),
       npc: this.raid?.snapNpcs() ?? [],
       pk: this.raid?.snapPickups() ?? [],
       time: Math.max(0, Math.ceil(this.timeLeft)),
     };
+  }
+
+  snapshotFor(id: number, shared = this.sharedSnapshot()): Snapshot {
+    const m = this.mechs.get(id);
+    const snap: Snapshot = { t: "s", ...shared, a: m?.lastSeq ?? -1, fx: this.fx.filter((f) => f.owner !== id).map((f) => f.fx) };
     if (m) {
       snap.me = {
         x: m.st.x,

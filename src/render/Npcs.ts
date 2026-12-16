@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { NPCS, npcRig, type NpcDef } from "../content/npcs";
 import type { WeaponDef } from "../content/weapons";
 import { botHip, botLeg, chuteModel, npcGun, npcHull, npcTurret } from "../models/npcs";
+import { remnantModel, repairModel } from "../models/pickups";
 import { Parts } from "../models/kit";
 import type { SnapNpc, SnapPick } from "../net/protocol";
 import { GROUPS_NPC, GROUPS_NPC_PART, Q_STATIC, RAPIER } from "../sim/physics";
@@ -104,6 +105,8 @@ interface View {
   phase: number;
   to: { x: number; y: number; z: number; yaw: number };
   fresh: boolean;
+  /** its pose at the render tick (interpolated between snapshots, like the mechs); null: not in those snapshots yet */
+  at: SnapNpc | null;
   /** turret and gun, tanks only */
   arm?: Arm | null;
 }
@@ -147,7 +150,7 @@ export class NpcRender {
           return c;
         });
         const tag = new Tag(this.tags, def.name, "enemy");
-        v = { def, root, body, chute, pal, colliders, vel: { x: 0, z: 0, lx: x, lz: z }, tag, hp, phase: 0, to: { x, y, z, yaw }, fresh: true };
+        v = { def, root, body, chute, pal, colliders, vel: { x: 0, z: 0, lx: x, lz: z }, tag, hp, phase: 0, at: null, to: { x, y, z, yaw }, fresh: true };
         root.position.set(x, y, z);
         root.rotation.y = yaw;
         if (arm) {
@@ -168,6 +171,27 @@ export class NpcRender {
     for (const [id, v] of this.views) if (!seen.has(id)) this.remove(id, v);
   }
 
+  /**
+   * Place the NPCs on the render timeline (the same delayed, interpolated one as the other mechs): the two snapshots
+   * around the render tick and how far between them. A pilot aims at what is drawn, and the host rewinds the NPCs to
+   * that same tick for its shots (docs/netcode.md#lag-compensation).
+   */
+  place(a: SnapNpc[] | undefined, b: SnapNpc[] | undefined, t: number) {
+    for (const v of this.views.values()) v.at = null;
+    if (!a) return;
+    for (const na of a) {
+      const v = this.views.get(na[0]);
+      if (!v) continue;
+      const nb = b?.find((n) => n[0] === na[0]);
+      if (!nb) {
+        v.at = na;
+        continue;
+      }
+      const l = (i: number) => na[i] + (nb[i] - na[i]) * t;
+      v.at = [na[0], na[1], l(2), l(3), l(4), lerpAngle(na[5], nb[5], t), na[6], na[7], lerpAngle(na[8], nb[8], t), l(9)];
+    }
+  }
+
   private remove(id: number, v: View) {
     for (const c of v.colliders) {
       this.owner.delete(c.handle);
@@ -185,12 +209,23 @@ export class NpcRender {
     const p = new THREE.Vector3();
     for (const v of this.views.values()) {
       const r = v.root;
-      r.position.x += (v.to.x - r.position.x) * k;
-      r.position.y += (v.to.y - r.position.y) * k;
-      r.position.z += (v.to.z - r.position.z) * k;
-      r.rotation.y = lerpAngle(r.rotation.y, v.to.yaw, k);
-      const half = v.def.half;
       const a = v.arm;
+      if (v.at) {
+        // on the render timeline: drawn exactly there, so the hit boxes match the host's rewind
+        r.position.set(v.at[2], v.at[3], v.at[4]);
+        r.rotation.y = v.at[5];
+        if (a) {
+          a.toAim = a.aim = v.at[8];
+          a.toPitch = a.pitch = v.at[9];
+        }
+      } else {
+        // not in the snapshots around the render tick yet: ease towards the latest one
+        r.position.x += (v.to.x - r.position.x) * k;
+        r.position.y += (v.to.y - r.position.y) * k;
+        r.position.z += (v.to.z - r.position.z) * k;
+        r.rotation.y = lerpAngle(r.rotation.y, v.to.yaw, k);
+      }
+      const half = v.def.half;
       const legs = v.body.userData.legs as THREE.Group[] | undefined;
       if (legs) {
         // walk cycle from the ground speed: diagonal pairs swing together, the planted leg drags back, the lifted one rises
@@ -313,11 +348,25 @@ export class NpcRender {
   }
 }
 
-/** pickups on the ground: small spinning crystals, green for a repair pack and steel blue for a pilot's remnant */
+/** the pickup kinds (SnapPick kind): 0 a repair pack, green with lit white crosses; 1 a pilot's remnant, steel with a lit band */
+const PICKUPS = [
+  { model: repairModel, body: 0x4fbf6a, accent: 0xffffff, glow: 0xeafff0 },
+  { model: remnantModel, body: 0x8fa9c0, accent: 0x4fb8ff, glow: 0x3aa8ff },
+];
+
+/** a standalone pickup (the model viewer) */
+export function pickupGroup(kind: 0 | 1): THREE.Group {
+  const k = PICKUPS[kind];
+  const g = new THREE.Group();
+  meshes(g, buildParts(k.model), new Palette(k.body, k.accent), k.glow);
+  return g;
+}
+
+/** pickups on the ground: framed crates that turn and bob (src/models/pickups.ts): a repair pack, a pilot's remnant */
 export class PickupRender {
-  private meshes = new Map<number, THREE.Mesh>();
-  private geo = new THREE.OctahedronGeometry(1.6, 0);
-  private mats = [new THREE.MeshBasicMaterial({ color: 0x5fd07a }), new THREE.MeshBasicMaterial({ color: 0x7f9bb3 })];
+  private items = new Map<number, THREE.Group>();
+  /** per kind: geometry, palette and the colour of its lit parts */
+  private kinds = PICKUPS.map((k) => ({ built: buildParts(k.model), pal: new Palette(k.body, k.accent), glow: k.glow }));
   private t = 0;
 
   constructor(private scene: THREE.Scene) {}
@@ -326,35 +375,40 @@ export class PickupRender {
     const seen = new Set<number>();
     for (const [id, x, y, z, kind] of list) {
       seen.add(id);
-      let m = this.meshes.get(id);
-      if (!m) {
-        m = new THREE.Mesh(this.geo, this.mats[kind]);
-        if (kind) m.scale.setScalar(1.8);
-        m.position.set(x, y, z);
-        m.userData.y = y;
-        this.scene.add(m);
-        this.meshes.set(id, m);
-      }
+      if (this.items.has(id)) continue;
+      const k = this.kinds[kind ? 1 : 0];
+      const g = new THREE.Group();
+      meshes(g, k.built, k.pal, k.glow);
+      g.position.set(x, y, z);
+      g.rotation.y = id * 1.3;
+      g.userData.y = y;
+      this.scene.add(g);
+      this.items.set(id, g);
     }
-    for (const [id, m] of this.meshes)
+    for (const [id, g] of this.items)
       if (!seen.has(id)) {
-        m.removeFromParent();
-        this.meshes.delete(id);
+        g.removeFromParent();
+        this.items.delete(id);
       }
   }
 
   update(dt: number) {
     this.t += dt;
-    for (const m of this.meshes.values()) {
-      m.rotation.y += dt * 1.8;
-      m.position.y = m.userData.y + Math.sin(this.t * 2 + m.position.x) * 0.5 + 1;
+    for (const g of this.items.values()) {
+      g.rotation.y += dt * 0.9;
+      g.position.y = g.userData.y + Math.sin(this.t * 2 + g.position.x) * 0.4 + 1.4;
     }
   }
 
   dispose() {
-    for (const m of this.meshes.values()) m.removeFromParent();
-    this.meshes.clear();
-    this.geo.dispose();
-    this.mats.forEach((m) => m.dispose());
+    for (const g of this.items.values()) g.removeFromParent();
+    this.items.clear();
+    for (const k of this.kinds) k.pal.dispose();
   }
+}
+
+function buildParts(f: (p: Parts) => void): Built {
+  const p = new Parts();
+  f(p);
+  return p.build();
 }

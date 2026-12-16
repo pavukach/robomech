@@ -76,6 +76,10 @@ Models read `Pose.mode`. **Bee-K** rolled up: legs shrink into their sockets and
 
 An armed hull is three parts, nested hull → turret → gun: the **turret** yaws about its ring on the hull roof, the **gun** pitches about its trunnion. The trunnion sits **above the turret roof between two cheeks**, with a short breech behind it and a mantlet block in front, so the barrel stays clear at full elevation (no breech through the roof, no barrel through the hull). The pivots, the turret box, the barrel box and the gun length come from one place, `npcRig` in `src/content/npcs.ts`, which the sim also uses for the muzzle and the hit boxes, so shells leave the drawn barrel and shots hit the drawn turret. The renderer smooths turret yaw and gun pitch like the hull, and kicks the barrel back along its axis on each shot. Hover vehicles and flyers bob and lean into their movement.
 
+## Pickups
+
+`src/models/pickups.ts`: **framed crates**, a dark bar along every edge so they read as objects, turning slowly and bobbing over the ground. The **repair pack** is a green crate with a lit white cross on each side and on top; a pilot's **remnant** is a bigger steel crate with a lit band round its middle and a lit plate on top. Viewer: `models.html?show=pickups`.
+
 ## Weapon models
 
 | Model | Used by |

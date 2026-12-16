@@ -9,15 +9,16 @@ Raid is the only mode for now. Free-for-all and team deathmatch are still in the
 - **Everyone for themselves, against the machines.** NPCs spawn and hunt the pilots. The pilot with the most **score** when the time runs out (5 minutes) wins. There is no score limit.
 - **Score comes from:** killing an NPC (its own value), killing another pilot, and picking up a **remnant**.
 - A destroyed pilot leaves a **remnant** worth score. Anyone drives over it to take it. It expires after a while, so fights near it are a decision. NPCs leave no scrap.
-- An **engineer** leaves a **repair pack** (green) where it dies: whoever drives over it gets a share of their torso and leg HP back.
+- An **engineer** leaves a **repair pack** (a green crate with white crosses, [models.md](models.md#pickups)) where it dies: whoever drives over it gets a share of their torso and leg HP back.
 - Pilots can be killed by NPCs as well as each other; a pilot killed by an NPC pays nobody except through the remnant on the ground.
 
 ## NPCs
 
-Small waves arrive at random points: most **parachute in** from the sky, **flyers** (drones) simply arrive from above. Armed ones fall, land, then drive at the nearest pilot (preferring one in sight), stop at their own standoff distance and shoot; suicide ones drive straight into a pilot. The number alive is low and capped (the cap grows a little with the number of pilots), counted in **cost**: a small NPC takes less of it, so small ones come in **packs**. **Nothing piles up:** besides the cost cap there is a **head cap** (`headCap` plus `headPerPlayer` per pilot, set high so it only stops swarms of cheap ones) and a **`max` per type** (it grows by half for each further pilot), so no one kind can fill the field. A wave spawns a **budget of cost** (`waveCost`), not a fixed number of NPCs, so the population stays about the same however fragile the roster is.
+Small waves arrive at random points: most **parachute in** from the sky, **flyers** (drones) simply arrive from above. Armed ones fall, land, then drive at the nearest pilot (preferring one in sight), stop at their own standoff distance and shoot; suicide ones drive straight into a pilot. The number alive is low and capped (the cap grows a little with the number of pilots), counted in **cost**: a small NPC takes less of it. **Nothing piles up:** besides the cost cap there is a **head cap** (`headCap` plus `headPerPlayer` per pilot, set high so it only stops swarms of cheap ones) and a **`max` per type** (it grows by half for each further pilot), so no one kind can fill the field. A wave spawns a **budget of cost** (`waveCost`), not a fixed number of NPCs, so the population stays about the same however fragile the roster is.
 
 **Movement.** Every NPC is a box moved by a character controller (host only), standing and falling on the real ground. **Everything that moves is solid to everything else**: mechs, NPC hulls and each other block one another, and whoever runs into another **shoves** it along the blocked part of its move, by mass share (mechs by capsule volume, NPCs by hull volume): a Goliath barges a crawler aside, a Wisp leans on a siege tank in vain. A hull lower than a mech's step (about 4 m: crawlers, scouts, tanks) is simply **walked over** by the mech's controller instead. Turret and barrel boxes catch shots but never block anyone. Getting nowhere for a moment, an NPC turns away and drives free.
 - **Ground** vehicles slide along walls, drive up slopes up to `climb` degrees and over ledges up to `step` (`data/raid.json`), fall off edges, and rest on their whole box, so they roll over a hole narrower than themselves. Clients **tilt the hull to the ground** under its four corners (a corner over a hole is ignored), render only.
+  Their limits are about a mech's (`climb`, `step`), a type may override them (crawlers step higher), and an NPC **looks ahead** at the terrain: a slope or ledge it cannot cross makes it turn away before it gets there, instead of pushing into it.
 - **Hover** vehicles have no gravity: a spring holds the hull `hover` metres over the highest ground under and just ahead of it, so they glide over holes, ditches and small obstacles, and climb a hill before they reach it. They bob and lean into their movement (render only).
 - **Flyers** are hover vehicles that move in any direction: they close to their standoff distance, **circle** the target (flipping the way every few seconds, and when blocked) and keep the hull turned to it, with eased velocity so they drift. Inside firing range they slow to `attackSpeed` of their speed (drones all but hang still to shoot).
 - **Walkers** (crawlers) have four separate legs that swing and lift in diagonal pairs, driven by the ground speed (render only).
@@ -30,8 +31,8 @@ Small waves arrive at random points: most **parachute in** from the sky, **flyer
 |---|---|
 | `scout` | Light, fast, a Sling-like gun. Little score. |
 | `tank` | Medium, plasma shells with splash. |
-| `bot` (CRAWLER) | Tiny, fast walker that comes in a pack of four with a weak rapid gun; each dies to a few hits. |
-| `drone` | Flyer with a blaster (small fast bolts, no splash): hovers high, circles, fires down. Pairs. |
+| `bot` (CRAWLER) | Tiny, fast walker with a weak rapid gun; each dies to a few hits. |
+| `drone` | Flyer with a blaster (small fast bolts, no splash): hovers high, circles, fires down. |
 | `slingerer` | Hover tank with a Sling gun that fires in **bursts** of five, then pauses: glides over terrain, keeps its distance. |
 | `sniper` | Slow tank with a very long gun (the Pnch-R's shell) that outranges everything but needs seconds between shots; at most two alive. |
 | `breacher` | Suicide tank: fast, no gun, a charge on its back. It drives into a pilot and explodes: splash damage to pilots and structures, none to NPCs, no score for anyone. Shoot it first. |

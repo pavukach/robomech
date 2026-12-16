@@ -46,6 +46,9 @@ export interface NpcDef {
   drop?: "heal";
   /** fraction of its speed it keeps while a target is inside `range` (flyers: they all but stop to shoot) */
   attackSpeed: number;
+  /** ground: its own steepest slope (degrees) and highest ledge (m), instead of RAID's */
+  climb?: number;
+  step?: number;
   /** at most this many alive at once with one pilot (half as many more for each further pilot) */
   max?: number;
   /** how much of the NPC cap it takes (small ones are cheap), and how many come at once */

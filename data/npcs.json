@@ -44,12 +44,13 @@
   {
     "id": "bot",
     "name": "CRAWLER",
-    "hp": 90,
+    "hp": 140,
     "speed": 42,
     "turn": 4.5,
     "turretTurn": 4,
     "pitch": [-10, 40],
-    "half": [1.9, 1.25, 2.4],
+    "half": [2.6, 1.7, 3.3],
+    "step": 3,
     "weapon": "sling",
     "gun": { "projectileSpeed": 320, "gravity": 0, "projSize": 0.15 },
     "damageMul": 0.1,
@@ -58,12 +59,11 @@
     "range": 70,
     "hold": 28,
     "score": 10,
-    "weight": 4,
-    "cost": 0.35,
-    "pack": 4,
+    "weight": 2,
+    "cost": 0.5,
     "color": "#8a7a62",
     "model": "bot",
-    "max": 8
+    "max": 6
   },
   {
     "id": "drone",
@@ -85,12 +85,11 @@
     "range": 115,
     "hold": 75,
     "score": 35,
-    "weight": 3,
-    "cost": 0.6,
-    "pack": 2,
+    "weight": 2,
+    "cost": 0.7,
     "color": "#7d8a94",
     "model": "drone",
-    "max": 6
+    "max": 4
   },
   {
     "id": "slingerer",

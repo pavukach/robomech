@@ -5,7 +5,7 @@
 import { Channel } from "./channel";
 import { decodeMsg, encodeMsg } from "./codec";
 import { AdPublisher, handleLobbyMsg, NoHostError, pruneAds, type RoomAdvert } from "./common";
-import type { ClientTransport, ConnectOptions, Directory, HostTransport } from "./transport";
+import type { ClientTransport, ConnectOptions, Directory, Handoff, HostTransport } from "./transport";
 
 const roomChannel = (code: string) => `robomech/room/${code.toUpperCase()}`;
 const LOBBY = "robomech/lobby";
@@ -13,7 +13,7 @@ const LOBBY = "robomech/lobby";
 interface LocalMsg {
   from: string;
   to?: string;
-  k: "hello" | "host" | "msg" | "bye" | "ping";
+  k: "hello" | "host" | "msg" | "bye" | "ping" | "cand";
   rel?: boolean;
   data?: unknown;
 }
@@ -35,12 +35,16 @@ class LocalLink extends Channel {
   }
   private post(data: unknown, rel: boolean) {
     if (this.closed) return;
-    const m: LocalMsg = { from: this.me, to: this.peer, k: "msg", rel, data: encodeMsg(data) ?? data };
-    this.bc.postMessage(m);
+    const m: LocalMsg = { from: this.me, to: this.peer, k: "msg", rel, data: encodeMsg(data, this) ?? data };
+    try {
+      this.bc.postMessage(m);
+    } catch {
+      /* the room channel closed under us (the tab is going away) */
+    }
   }
   receive(data: unknown, rel: boolean) {
     try {
-      this.deliver(data instanceof ArrayBuffer ? decodeMsg(data) : data, rel);
+      this.deliver(data instanceof ArrayBuffer ? decodeMsg(data, this) : data, rel);
     } catch {
       /* ignore malformed */
     }
@@ -132,8 +136,10 @@ export class LocalClient implements ClientTransport {
   private timer = 0;
   private link: LocalLink | null = null;
   private unload = () => this.close();
+  private code = "";
 
   connect(code: string, opts: ConnectOptions = {}): Promise<Channel> {
+    this.code = code;
     const bc = new BroadcastChannel(roomChannel(code));
     this.bc = bc;
     unloaders.add(this.unload);
@@ -172,6 +178,31 @@ export class LocalClient implements ClientTransport {
         }
       }, opts.discoverMs !== undefined ? 250 : 1000);
     });
+  }
+
+  /**
+   * The host is gone. Local mode has no server to elect a new one: every tab still in the room calls out for a second,
+   * and the lowest id hosts; the others look for it as when joining.
+   */
+  async handoff(timeoutMs: number): Promise<Handoff> {
+    const bc = this.bc;
+    if (!bc) throw new Error("Not in a room");
+    clearInterval(this.timer);
+    this.link = null;
+    const cands = new Set<string>([this.me]);
+    bc.onmessage = (e: MessageEvent<LocalMsg>) => {
+      if (e.data.k === "cand") cands.add(e.data.from);
+    };
+    for (let i = 0; i < 4; i++) {
+      bc.postMessage({ from: this.me, k: "cand" } satisfies LocalMsg);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    bc.onmessage = null;
+    bc.close();
+    this.bc = null;
+    unloaders.delete(this.unload);
+    if ([...cands].sort()[0] === this.me) return { host: new LocalHost(this.code) };
+    return { ch: await this.connect(this.code, { timeoutMs }) };
   }
 
   close() {

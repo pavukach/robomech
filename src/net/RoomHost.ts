@@ -10,6 +10,7 @@ import { DT } from "../sim/kinematics";
 import { initPhysics } from "../sim/physics";
 import { Channel, memPair } from "./channel";
 import type { ClientMsg, HostMsg, InputCmd, PlayerInfo, RoomSettings, RoomState } from "./protocol";
+import type { RoomClient } from "./RoomClient";
 import type { Directory, HostTransport } from "./transport";
 
 const SNAPSHOT_EVERY = 2; // ticks -> 30 Hz
@@ -46,6 +47,10 @@ export class RoomHost {
   private last = 0;
   private endTimer = 0;
   private closed = false;
+  /** the match was carried on from a snapshot (host handoff): returning pilots resume their mech instead of a fresh start */
+  private restored = false;
+  /** after a handoff: pilots that have not come back by then are dropped */
+  private absentTimer = 0;
   /** another peer is already hosting this (fixed) room and wins the tie-break: we should become its client */
   onConflict: (() => void) | null = null;
 
@@ -77,6 +82,52 @@ export class RoomHost {
     return clientSide;
   }
 
+  /**
+   * Host handoff (docs/netcode.md#host-handoff): the host left and we are the new one. Carry the match on from what our
+   * own client had: roster (without the old host), scores, destroyed pieces and the latest snapshot. Pilots come back
+   * with a `join` that names their old id. Returns the channel for our own player, like `open`.
+   */
+  async resume(c: RoomClient): Promise<Channel> {
+    await initPhysics();
+    const init = c.lastInit!;
+    const snap = c.lastSnap!;
+    const old = c.players.find((p) => p.host)?.id;
+    for (const p of c.players) if (p.id !== old) this.players.set(p.id, { ...p, host: p.id === c.you, ready: true });
+    this.nextId = Math.max(0, ...c.players.map((p) => p.id + 1));
+    this.phase = "game";
+    if (c.ended) {
+      // the score screen was up: go straight on to the next match
+      this.nextMatch();
+    } else {
+      await loadMap(init.map);
+      const sim = new HostSim({ map: init.map, mode: init.mode, scoreLimit: init.scoreLimit, timeLimit: init.timeLimit });
+      for (const p of this.players.values()) sim.addPlayer(p);
+      sim.restore(snap, c.scores, [...c.destroyed], (performance.now() - c.lastSnapAt) / 1000 / DT);
+      this.sim = sim;
+      this.restored = true;
+      this.acc = 0;
+      this.last = performance.now();
+      this.ticker.start(8);
+    }
+    if (this.transport) {
+      this.code = await this.transport.start(
+        (peerId, ch) => this.attach(ch, peerId),
+        (peerId) => {
+          const pid = this.peerToPid.get(peerId);
+          if (pid !== undefined) this.removePlayer(pid);
+        },
+        () => this.onConflict?.(),
+      );
+    }
+    const [hostSide, clientSide] = memPair();
+    this.attach(hostSide, "local");
+    this.absentTimer = window.setTimeout(() => {
+      for (const p of [...this.players.values()]) if (!p.bot && !this.chans.has(p.id)) this.removePlayer(p.id);
+    }, 10000);
+    this.advertise();
+    return clientSide;
+  }
+
   private attach(ch: Channel, peerKey: string) {
     let pid = -1;
     ch.setHandler((raw: ClientMsg) => {
@@ -97,6 +148,20 @@ export class RoomHost {
       ch.sendRel({ t: "reject", reason: "Game version differs from the host: reload" } satisfies HostMsg);
       setTimeout(() => ch.close(), 500);
       return -1;
+    }
+    // back after a handoff: the same pilot, its mech carried on (or, if a new match began meanwhile, that one)
+    const r = msg.resume;
+    if (r && this.players.has(r.id) && !this.chans.has(r.id)) {
+      this.chans.set(r.id, ch);
+      this.peerToPid.set(peerKey, r.id);
+      ch.sendRel({ t: "welcome", you: r.id } satisfies HostMsg);
+      this.broadcastRoom();
+      if (this.sim) {
+        if (this.restored) this.sim.resumePilot(r.id, Number(r.seq), r.me);
+        else ch.sendRel({ t: "start", init: this.sim.initFor(r.id, this.playerList()) } satisfies HostMsg);
+        this.broadcast({ t: "roster", players: this.playerList(), scores: this.sim.scores() });
+      }
+      return r.id;
     }
     const humans = [...this.players.values()].filter((p) => !p.bot).length;
     if (humans >= this.settings.maxPlayers) {
@@ -230,6 +295,7 @@ export class RoomHost {
   async startMatch() {
     if (this.phase !== "lobby" || this.closed) return;
     this.phase = "game";
+    this.restored = false;
     await loadMap(this.settings.map);
     if (this.closed) return;
     const sim = new HostSim({
@@ -269,8 +335,9 @@ export class RoomHost {
       sim.out.length = 0;
       if (sim.tick % SNAPSHOT_EVERY === 0 || sim.ended) {
         prof.time("snapshots", () => {
+          const shared = sim.sharedSnapshot();
           for (const [pid, ch] of this.chans) {
-            ch.sendUnrel(sim.snapshotFor(pid));
+            ch.sendUnrel(sim.snapshotFor(pid, shared));
             const hm = sim.drainHits(pid);
             if (hm.length) ch.sendRel({ t: "hm", v: hm } satisfies HostMsg);
           }
@@ -353,6 +420,7 @@ export class RoomHost {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.endTimer);
+    clearTimeout(this.absentTimer);
     this.ticker.dispose();
     this.sim?.dispose();
     this.sim = null;

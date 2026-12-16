@@ -1,6 +1,6 @@
 /**
  * Dev-only model viewer: `npm run dev`, open /models.html. Edits to src/models/ hot-reload.
- * Query: show=mechs|weapons|npcs|<chassis id>, w=<n> (n-th weapon of each class on the mechs),
+ * Query: show=mechs|weapons|npcs|pickups|<chassis id>, w=<n> (n-th weapon of each class on the mechs),
  * walk=1, mode=1 (rolled up / second weapon set), pitch=<rad>, yaw=<deg>, dead=1, cam=<deg> (camera orbit angle), zoom=<x>.
  */
 import * as THREE from "three";
@@ -11,7 +11,7 @@ import { WEAPONS, weaponsForClass, type MountClass } from "../content/weapons";
 import { MechModel, PLAYER_COLORS, WeaponModel } from "../render/MechModel";
 import { Showroom } from "../render/Showroom";
 import { NPCS } from "../content/npcs";
-import { npcGroup } from "../render/Npcs";
+import { npcGroup, pickupGroup } from "../render/Npcs";
 
 const q = new URLSearchParams(location.search);
 const show = q.get("show") ?? "mechs";
@@ -63,6 +63,16 @@ if (show === "weapons") {
   label.textContent = classes.map((c) => `${c}: ${WEAPONS.filter((w) => w.cls === c).map((w) => w.name).join(", ")}`).reverse().join("\n");
   size = 13 * GAME.weaponScale;
   centreY = 1 + 1.8 * GAME.weaponScale;
+} else if (show === "pickups") {
+  ([0, 1] as const).forEach((k) => {
+    const g = pickupGroup(k);
+    g.position.set((k - 0.5) * 6, 2, 0);
+    g.rotation.y = 0.6 + yaw;
+    room.stage.add(g);
+  });
+  label.textContent = "REPAIR PACK, REMNANT";
+  size = 9;
+  centreY = 2;
 } else if (show === "npcs") {
   NPCS.forEach((n, i) => {
     const g = npcGroup(n, i === 0, -0.5, 0.15);

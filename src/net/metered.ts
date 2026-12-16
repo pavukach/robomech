@@ -94,6 +94,11 @@ export class MeteredClient implements ClientTransport {
   private peer: MeteredPeer | null = null;
   private timer = 0;
 
+  /** not wired in, so no host handoff */
+  async handoff(): Promise<never> {
+    throw new Error("No handoff");
+  }
+
   async connect(code: string, opts: ConnectOptions = {}): Promise<Channel> {
     const peer = new MeteredPeer({ apiKey: KEY });
     this.peer = peer;

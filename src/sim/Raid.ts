@@ -2,8 +2,8 @@ import { NPCS, RAID, npcRig, type NpcDef } from "../content/npcs";
 import type { V3 } from "../content/mechs";
 import { RAPIER, createFlyKCC, createNpcKCC, GROUPS_NPC, npcMass, Q_NPC_MOVE } from "./physics";
 import { GAME } from "../content/data";
-import { DT, normalize, pointBoxDist, rayBox, angleDiff, approachAngle, wrapAngle, dirFrom, type HitBox } from "./kinematics";
-import { npcBoxes, npcTrunnion } from "./npcBoxes";
+import { DT, normalize, pointBoxDist, rayBox, angleDiff, approachAngle, wrapAngle, dirFrom, lerpAngle, type HitBox } from "./kinematics";
+import { npcBoxes, npcTrunnion, type NpcPose } from "./npcBoxes";
 import { mods } from "./passives";
 import type { HostSim } from "./HostSim";
 import type { SnapNpc, SnapPick } from "../net/protocol";
@@ -50,7 +50,13 @@ export interface Npc {
   orbitT: number;
   /** seconds it has been pushing against something without getting anywhere */
   blocked: number;
+  /** its poses over the last few ticks, for lag compensation (a pilot's shot meets it where that pilot saw it) */
+  hist: (NpcPose & { tick: number })[];
 }
+
+/** how far back a pilot's shot may rewind the NPCs (as for mechs), and how much history that needs */
+const REWIND_MAX = GAME.rewindMaxTicks;
+const HISTORY = REWIND_MAX + 4;
 
 export interface Pickup {
   id: number;
@@ -69,11 +75,10 @@ export class Raid {
   private nextId = 1;
   private wave = RAID.firstWave;
   private boxes: HitBox[] = [];
-  private kcc: RAPIER.KinematicCharacterController;
+  private kccs = new Map<string, RAPIER.KinematicCharacterController>();
   private flyKcc: RAPIER.KinematicCharacterController;
 
   constructor(private sim: HostSim) {
-    this.kcc = createNpcKCC(sim.phys.world, RAID.climb, RAID.step);
     this.flyKcc = createFlyKCC(sim.phys.world);
   }
 
@@ -83,7 +88,12 @@ export class Raid {
       this.wave = RAID.waveInterval;
       this.spawnWave();
     }
-    for (const n of this.npcs.values()) this.stepNpc(n);
+    for (const n of this.npcs.values()) {
+      this.stepNpc(n);
+      // a killed one (suicide) is gone from the map already; its history goes with it
+      n.hist.push({ tick: this.sim.tick, x: n.x, y: n.y, z: n.z, yaw: n.yaw, aim: n.aim, pitch: n.pitch });
+      if (n.hist.length > HISTORY) n.hist.shift();
+    }
     this.stepPickups();
   }
 
@@ -144,7 +154,7 @@ export class Raid {
     }
   }
 
-  private spawnNpc(idx: number, x: number, z: number): void {
+  private spawnNpc(idx: number, x: number, z: number): Npc {
     const t = NPCS[idx];
     const id = this.nextId++;
     const yaw = Math.random() * Math.PI * 2 - Math.PI;
@@ -178,9 +188,58 @@ export class Raid {
       orbit: Math.random() < 0.5 ? 1 : -1,
       orbitT: 1 + Math.random() * 3,
       blocked: 0,
+      hist: [],
     };
     this.npcs.set(id, n);
     if (fly) this.land(n);
+    return n;
+  }
+
+  /**
+   * Host handoff: carry on with the NPCs and pickups of the last snapshot. Ids are kept (the clients' views and hit
+   * markers go by them); targets, cooldowns and waypoints start afresh, a pickup gets a full life.
+   */
+  restore(list: SnapNpc[], picks: SnapPick[]): void {
+    for (const [id, idx, x, y, z, yaw, hp, flags, aim, pitch] of list) {
+      if (!NPCS[idx]) continue;
+      const n = this.spawnNpc(idx, x, z);
+      this.npcs.delete(n.id);
+      Object.assign(n, { id, y, yaw, aim, pitch, hp, dropping: !!(flags & 1) });
+      this.npcs.set(id, n);
+      if (!n.dropping && !n.body) this.land(n);
+      else this.place(n);
+      this.nextId = Math.max(this.nextId, id + 1);
+    }
+    for (const [id, x, y, z, kind] of picks) {
+      this.pickups.set(id, { id, x, y, z, v: kind ? RAID.playerRemnant : 0, life: RAID.pickupLife, kind: kind ? 1 : 0 });
+      this.nextId = Math.max(this.nextId, id + 1);
+    }
+  }
+
+  /** the ground controller for this type's slope and ledge limits (one per distinct pair) */
+  private groundKcc(t: NpcDef): RAPIER.KinematicCharacterController {
+    const climb = t.climb ?? RAID.climb;
+    const step = t.step ?? RAID.step;
+    const key = `${climb}/${step}`;
+    let k = this.kccs.get(key);
+    if (!k) this.kccs.set(key, (k = createNpcKCC(this.sim.phys.world, climb, step)));
+    return k;
+  }
+
+  /** a ground NPC driving at heading `yaw`: is there a slope or wall ahead it cannot climb? (from the terrain height) */
+  private blockedAhead(n: Npc, yaw: number): boolean {
+    const t = n.type;
+    const len = t.half[2] * 1.5 + 5;
+    const from = n.y + t.half[1] * 2 + 3;
+    const climb = Math.tan(((t.climb ?? RAID.climb) * Math.PI) / 180);
+    const step = t.step ?? RAID.step;
+    const sx = Math.sin(yaw);
+    const sz = Math.cos(yaw);
+    for (const f of [0.5, 1]) {
+      const rise = this.sim.groundY(n.x + sx * len * f, n.z + sz * len * f, from) - n.y;
+      if (rise > step + len * f * climb) return true;
+    }
+    return false;
   }
 
   /** from now on it is a box in the world, driven by a character controller */
@@ -246,6 +305,12 @@ export class Raid {
         n.stuck -= DT;
         want = n.free;
         go = true;
+      }
+      // terrain ahead it cannot cross: turn away now instead of running into it
+      if (go && n.stuck <= 0 && !n.dropping && this.blockedAhead(n, n.yaw)) {
+        n.stuck = 1.2;
+        n.wx = NaN;
+        n.free = wrapAngle(n.yaw + (Math.random() < 0.5 ? 1 : -1) * (0.9 + Math.random() * 0.8));
       }
       n.yaw = approachAngle(n.yaw, want, t.turn * DT);
       const turnErr = Math.abs(angleDiff(want, n.yaw));
@@ -387,7 +452,7 @@ export class Raid {
       const target = Math.max(this.sim.groundY(n.x, n.z, from), this.sim.groundY(ax, az, from)) + t.hover;
       n.vy += ((target - n.y) * RAID.hoverSpring - n.vy * RAID.hoverDamp) * DT;
     }
-    const kcc = ground ? this.kcc : this.flyKcc;
+    const kcc = ground ? this.groundKcc(t) : this.flyKcc;
     kcc.computeColliderMovement(body, { x: dx, y: n.vy * DT, z: dz }, undefined, Q_NPC_MOVE);
     const mv = kcc.computedMovement();
     const mx = mv.x;
@@ -425,7 +490,7 @@ export class Raid {
     const body = n.body;
     if (!body) return;
     this.place(n);
-    const kcc = n.type.move === "ground" ? this.kcc : this.flyKcc;
+    const kcc = n.type.move === "ground" ? this.groundKcc(n.type) : this.flyKcc;
     kcc.computeColliderMovement(body, { x: dx, y: 0, z: dz }, undefined, Q_NPC_MOVE);
     const mv = kcc.computedMovement();
     const lim = this.sim.map.half - 6;
@@ -462,16 +527,40 @@ export class Raid {
 
   // ------------------------------------------------------------------ hit tests
 
-  /** the NPC's hit boxes now: hull, and for an armed one its turret and barrel (src/sim/npcBoxes.ts) */
-  private boxesOf(n: Npc): HitBox[] {
-    return npcBoxes(n.type, n, this.boxes);
+  /** where the NPC was at `tick` (clamped to the rewind limit), between the two recorded ticks around it */
+  private poseAt(n: Npc, tick: number): NpcPose {
+    const h = n.hist;
+    const now = this.sim.tick;
+    if (h.length === 0 || tick >= now) return n;
+    const t = Math.max(now - REWIND_MAX, tick);
+    for (let i = h.length - 1; i > 0; i--) {
+      const b = h[i];
+      const a = h[i - 1];
+      if (a.tick <= t && t <= b.tick) {
+        const f = b.tick === a.tick ? 0 : (t - a.tick) / (b.tick - a.tick);
+        return {
+          x: a.x + (b.x - a.x) * f,
+          y: a.y + (b.y - a.y) * f,
+          z: a.z + (b.z - a.z) * f,
+          yaw: lerpAngle(a.yaw, b.yaw, f),
+          aim: lerpAngle(a.aim, b.aim, f),
+          pitch: a.pitch + (b.pitch - a.pitch) * f,
+        };
+      }
+    }
+    return t < h[0].tick ? h[0] : n;
   }
 
-  /** nearest NPC along a ray, closer than `maxT` */
-  ray(o: V3, dir: V3, maxT: number): { t: number; npc: Npc } | null {
+  /** the NPC's hit boxes at `tick` (lag compensation): hull, and for an armed one its turret and barrel (src/sim/npcBoxes.ts) */
+  private boxesOf(n: Npc, tick: number): HitBox[] {
+    return npcBoxes(n.type, this.poseAt(n, tick), this.boxes);
+  }
+
+  /** nearest NPC along a ray, closer than `maxT`, with the NPCs where they were at `tick` (the shooter's view) */
+  ray(o: V3, dir: V3, maxT: number, tick = this.sim.tick): { t: number; npc: Npc } | null {
     let best: { t: number; npc: Npc } | null = null;
     for (const n of this.npcs.values()) {
-      for (const b of this.boxesOf(n)) {
+      for (const b of this.boxesOf(n, tick)) {
         const t = rayBox(o, dir, b, best ? best.t : maxT);
         if (t >= 0 && t < (best ? best.t : maxT)) best = { t, npc: n };
       }
@@ -480,11 +569,11 @@ export class Raid {
   }
 
   /** NPCs within `r` of a point, with their distance (for splash) */
-  near(p: V3, r: number): { npc: Npc; d: number }[] {
+  near(p: V3, r: number, tick = this.sim.tick): { npc: Npc; d: number }[] {
     const out: { npc: Npc; d: number }[] = [];
     for (const n of this.npcs.values()) {
       let d = Infinity;
-      for (const b of this.boxesOf(n)) d = Math.min(d, pointBoxDist(p, b));
+      for (const b of this.boxesOf(n, tick)) d = Math.min(d, pointBoxDist(p, b));
       if (d < r) out.push({ npc: n, d });
     }
     return out;

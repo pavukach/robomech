@@ -208,6 +208,8 @@ export class GameScene implements Scene {
     this.client.onRoom = (room) => {
       if (room.phase === "lobby") void this.toLobby();
     };
+    // the host left: the match goes on with a new one (docs/netcode.md#host-handoff)
+    this.client.onHandoff = (on) => this.hud.message(on ? "HOST LOST" : "NEW HOST", on ? 10000 : 1500);
     this.unsubs.push(
       this.client.addCloseListener((reason) => {
         toast(reason, "error");
@@ -664,6 +666,8 @@ export class GameScene implements Scene {
     const t = a && b ? Math.min(1, (rt - a.k) / (b.k - a.k)) : 0;
     // ran past the newest snapshot (loss or a jitter spike): extrapolate briefly from the last two
     const ex = a && !b && prev ? Math.min(rt - a.k, EXTRAP_MAX) / (a.k - prev.k) : 0;
+    // the NPCs live on the same timeline (lag compensation rewinds them to it too)
+    this.npcs.place(a?.npc, b?.npc, t);
 
     for (const [id, r] of this.remotes) {
       const ma = a?.m.find((m) => m[0] === id);
@@ -935,7 +939,7 @@ export class GameScene implements Scene {
               void this.toTitle();
             },
           },
-          session.client?.isHost && !session.practice ? "Close room" : "Leave match",
+          "Leave match",
         ),
       ),
       first, // clicks on the panel must not grab the mouse before Deploy
@@ -1062,6 +1066,7 @@ export class GameScene implements Scene {
     this.client.onGame = null;
     this.client.onStart = null;
     this.client.onRoom = null;
+    this.client.onHandoff = null;
     this.unsubs.forEach((u) => u());
     this.input.dispose();
     this.hideDeathUi();
