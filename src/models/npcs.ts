@@ -95,13 +95,23 @@ function botHull(p: Parts, n: NpcDef): void {
   const [hx, hy, hz] = n.half;
   p.block("body", [hx * 1.4, hy * 0.75, hz * 1.5], { at: [0, hy * 1.375, 0], taper: [0.8, 0.8], bevel: hy * 0.1 });
   p.block("glow", [hx * 0.6, hy * 0.14, hx * 0.1], { at: [0, hy * 1.45, hz * 0.76] });
-  for (const sx of [1, -1])
-    for (const sz of [1, -1]) {
-      const knee: V3 = [sx * hx * 1.15, hy * 0.7, sz * hz * 0.8];
-      p.rod("dark", hx * 0.12, [sx * hx * 0.6, hy * 1.2, sz * hz * 0.55], knee, { sides: 4 });
-      p.rod("metal", hx * 0.1, knee, [sx * hx * 1.05, 0, sz * hz * 0.95], { sides: 4, r2: hx * 0.06 });
-    }
   ring(p, n, 0.3);
+}
+
+/** where a walker's leg (sx, sz = ±1) is hinged on the hull: it swings about X there */
+export function botHip(n: NpcDef, sx: number, sz: number): V3 {
+  const [hx, hy, hz] = n.half;
+  return [sx * hx * 0.6, hy * 1.2, sz * hz * 0.55];
+}
+
+/** one leg of a walker, origin at its hip (`botHip`): thigh to a knee, shin to the foot on the ground */
+export function botLeg(p: Parts, n: NpcDef, sx: number, sz: number): void {
+  const [hx, hy, hz] = n.half;
+  const h = botHip(n, sx, sz);
+  const rel = (x: number, y: number, z: number): V3 => [x - h[0], y - h[1], z - h[2]];
+  const knee = rel(sx * hx * 1.15, hy * 0.7, sz * hz * 0.8);
+  p.rod("dark", hx * 0.12, [0, 0, 0], knee, { sides: 4 });
+  p.rod("metal", hx * 0.1, knee, rel(sx * hx * 1.05, 0, sz * hz * 0.95), { sides: 4, r2: hx * 0.06 });
 }
 
 /** a suicide vehicle: a low wedge on two short tracks, a red-banded charge on its back, spikes in front */

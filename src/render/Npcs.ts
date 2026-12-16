@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { NPCS, npcRig, type NpcDef } from "../content/npcs";
 import type { WeaponDef } from "../content/weapons";
-import { chuteModel, npcGun, npcHull, npcTurret } from "../models/npcs";
+import { botHip, botLeg, chuteModel, npcGun, npcHull, npcTurret } from "../models/npcs";
 import { Parts } from "../models/kit";
 import type { SnapNpc, SnapPick } from "../net/protocol";
 import { GROUPS_NPC, GROUPS_NPC_PART, Q_STATIC, RAPIER } from "../sim/physics";
@@ -10,7 +10,10 @@ import { boxQuat, npcBoxes } from "../sim/npcBoxes";
 import { meshes, Palette, type Built } from "./MechModel";
 import { Tag } from "../game/Tag";
 
-const geoCache = new Map<string, { tank: Built; turret: Built | null; gun: Built | null; chute: Built }>();
+const geoCache = new Map<string, { tank: Built; turret: Built | null; gun: Built | null; chute: Built; legs: Built[] }>();
+
+/** a walker's legs: front-left, front-right, back-left, back-right (diagonal pairs swing together) */
+const LEGS: [number, number][] = [[1, 1], [-1, 1], [1, -1], [-1, -1]];
 
 function geo(n: NpcDef) {
   let g = geoCache.get(n.id);
@@ -21,7 +24,9 @@ function geo(n: NpcDef) {
       return p.build();
     };
     const armed = !!npcRig(n);
-    g = { tank: make(npcHull), turret: armed ? make(npcTurret) : null, gun: armed ? make(npcGun) : null, chute: make(chuteModel) };
+    g = { tank: make(npcHull), turret: armed ? make(npcTurret) : null, gun: armed ? make(npcGun) : null, chute: make(chuteModel),
+      legs: n.model === "bot" ? LEGS.map(([sx, sz]) => make((p, d) => botLeg(p, d, sx, sz))) : [],
+    };
     geoCache.set(n.id, g);
   }
   return g;
@@ -46,6 +51,13 @@ interface Arm {
 function build(body: THREE.Group, def: NpcDef, pal: Palette): Arm | null {
   const g = geo(def);
   meshes(body, g.tank, pal);
+  g.legs.forEach((b, i) => {
+    const leg = new THREE.Group();
+    leg.position.set(...botHip(def, LEGS[i][0], LEGS[i][1]));
+    meshes(leg, b, pal);
+    body.add(leg);
+    body.userData.legs = [...(body.userData.legs ?? []), leg];
+  });
   if (!g.turret || !g.gun) return null;
   const rig = npcRig(def)!;
   const turret = new THREE.Group();
@@ -88,6 +100,8 @@ interface View {
   vel: { x: number; z: number; lx: number; lz: number };
   tag: Tag;
   hp: number;
+  /** walker gait phase */
+  phase: number;
   to: { x: number; y: number; z: number; yaw: number };
   fresh: boolean;
   /** turret and gun, tanks only */
@@ -133,7 +147,7 @@ export class NpcRender {
           return c;
         });
         const tag = new Tag(this.tags, def.name, "enemy");
-        v = { def, root, body, chute, pal, colliders, vel: { x: 0, z: 0, lx: x, lz: z }, tag, hp, to: { x, y, z, yaw }, fresh: true };
+        v = { def, root, body, chute, pal, colliders, vel: { x: 0, z: 0, lx: x, lz: z }, tag, hp, phase: 0, to: { x, y, z, yaw }, fresh: true };
         root.position.set(x, y, z);
         root.rotation.y = yaw;
         if (arm) {
@@ -177,6 +191,21 @@ export class NpcRender {
       r.rotation.y = lerpAngle(r.rotation.y, v.to.yaw, k);
       const half = v.def.half;
       const a = v.arm;
+      const legs = v.body.userData.legs as THREE.Group[] | undefined;
+      if (legs) {
+        // walk cycle from the ground speed: diagonal pairs swing together, the planted leg drags back, the lifted one rises
+        const sp = Math.hypot(r.position.x - v.vel.lx, r.position.z - v.vel.lz) / Math.max(dt, 1e-3);
+        v.vel.lx = r.position.x;
+        v.vel.lz = r.position.z;
+        v.vel.x += (sp - v.vel.x) * Math.min(1, dt * 8);
+        v.phase += dt * Math.min(14, v.vel.x * 0.9);
+        const amp = Math.min(1, v.vel.x / 8) * 0.55;
+        legs.forEach((leg, i) => {
+          const ph = v.phase + (i === 0 || i === 3 ? 0 : Math.PI);
+          leg.rotation.x = Math.sin(ph) * amp;
+          leg.position.y = botHip(v.def, 1, 1)[1] + Math.max(0, Math.cos(ph)) * amp * half[1] * 0.35;
+        });
+      }
       if (!v.chute.visible) {
         if (v.def.move === "ground") this.tilt(v, k);
         else this.hover(v, dt, k);

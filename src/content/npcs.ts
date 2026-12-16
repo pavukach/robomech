@@ -44,6 +44,8 @@ export interface NpcDef {
   score: number;
   /** a repair pack on the ground where it dies */
   drop?: "heal";
+  /** fraction of its speed it keeps while a target is inside `range` (flyers: they all but stop to shoot) */
+  attackSpeed: number;
   /** at most this many alive at once with one pilot (half as many more for each further pilot) */
   max?: number;
   /** how much of the NPC cap it takes (small ones are cheap), and how many come at once */
@@ -58,13 +60,13 @@ export interface NpcDef {
   blast: WeaponDef | null;
 }
 
-type Opt = "damageMul" | "interval" | "spread" | "range" | "turretTurn" | "pitch" | "move" | "hover" | "cost" | "pack" | "burst" | "burstGap";
+type Opt = "damageMul" | "interval" | "spread" | "range" | "turretTurn" | "pitch" | "move" | "hover" | "cost" | "pack" | "burst" | "burstGap" | "attackSpeed";
 type RawGun = Partial<Omit<WeaponDef, "color">> & { color?: string };
 type RawNpc = Omit<NpcDef, "color" | "def" | "weaponIdx" | "blast" | Opt> & Partial<Pick<NpcDef, Opt>> & { color: string; gun?: RawGun };
 
 export const NPCS: NpcDef[] = (npcJson as unknown as RawNpc[]).map((r) => {
   const { gun, ...n } = r;
-  const base = { damageMul: 1, interval: 1, burst: 1, burstGap: 0.2, spread: 0, range: 0, turretTurn: 0, pitch: [0, 0] as [number, number], move: "ground" as NpcMove, hover: 0, cost: 1, pack: 1, ...n, color: hex(n.color) };
+  const base = { damageMul: 1, interval: 1, burst: 1, burstGap: 0.2, spread: 0, range: 0, turretTurn: 0, pitch: [0, 0] as [number, number], move: "ground" as NpcMove, hover: 0, cost: 1, pack: 1, attackSpeed: 1, ...n, color: hex(n.color) };
   let def: WeaponDef | null = null;
   let weaponIdx = -1;
   if (n.weapon) {

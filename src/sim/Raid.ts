@@ -325,8 +325,10 @@ export class Raid {
         n.orbitT = 2 + Math.random() * 3;
         n.orbit = -n.orbit;
       }
-      vx = (ux * radial - uz * n.orbit * 0.7) * t.speed;
-      vz = (uz * radial + ux * n.orbit * 0.7) * t.speed;
+      // inside its firing range it slows (or all but stops) to shoot
+      const sp = t.speed * (d <= t.range ? t.attackSpeed : 1);
+      vx = (ux * radial - uz * n.orbit * 0.7) * sp;
+      vz = (uz * radial + ux * n.orbit * 0.7) * sp;
     } else {
       vx = Math.sin(want) * t.speed * 0.5;
       vz = Math.cos(want) * t.speed * 0.5;
