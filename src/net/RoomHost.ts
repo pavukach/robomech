@@ -261,8 +261,9 @@ export class RoomHost {
     const loadout = sanitizeLoadout({
       chassis: c.id,
       weapons: c.mounts.map((m) => {
-        // bots shoot: no passive-only or shield-only picks
-        const opts = WEAPONS.filter((w) => weaponFits(m, w) && (w.kind === "hitscan" || w.kind === "projectile" || w.kind === "barrier"));
+        if (m.fixed) return m.fixed;
+        // bots shoot: no passive-only or shield-only picks, and no launchers (they don't lock on)
+        const opts = WEAPONS.filter((w) => weaponFits(m, w) && (w.kind === "hitscan" || w.kind === "projectile" || w.kind === "barrier") && !w.lock);
         return opts[Math.floor(Math.random() * opts.length)].id;
       }),
     });

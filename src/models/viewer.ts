@@ -1,6 +1,6 @@
 /**
  * Dev-only model viewer: `npm run dev`, open /models.html. Edits to src/models/ hot-reload.
- * Query: show=mechs|weapons|npcs|pickups|<chassis id>, w=<n> (n-th weapon of each class on the mechs),
+ * Query: show=mechs|weapons|npcs|pickups|<chassis id>, ids=<id,id,...> (only these weapons / NPCs), w=<n> (n-th weapon of each class on the mechs),
  * walk=1, mode=1 (rolled up / second weapon set), pitch=<rad>, yaw=<deg>, dead=1, cam=<deg> (camera orbit angle), zoom=<x>.
  */
 import * as THREE from "three";
@@ -23,6 +23,8 @@ const dead = q.get("dead") === "1";
 const camAngle = (Number(q.get("cam") ?? 25) * Math.PI) / 180;
 const zoom = Number(q.get("zoom") ?? 1);
 const mode = Number(q.get("mode") ?? 0);
+const ids = q.get("ids")?.split(",");
+const picked = <T extends { id: string }>(list: T[]) => (ids ? list.filter((x) => ids.includes(x.id)) : list);
 
 const canvas = document.getElementById("gl") as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -52,16 +54,16 @@ let centreY = 3;
 if (show === "weapons") {
   const classes: MountClass[] = ["light", "medium", "heavy"];
   classes.forEach((cls, row) => {
-    const list = WEAPONS.filter((w) => w.cls === cls);
+    const list = picked(WEAPONS).filter((w) => w.cls === cls);
     list.forEach((w, i) => {
       const m = new WeaponModel(w);
-      m.root.position.set((i - 2.5) * 4 * GAME.weaponScale, 1 + (2 - row) * 1.8 * GAME.weaponScale, 0);
+      m.root.position.set((i - (list.length - 1) / 2) * 4 * GAME.weaponScale, 1 + (2 - row) * 1.8 * GAME.weaponScale, 0);
       m.root.rotation.y = Math.PI / 2 + yaw;
       room.stage.add(m.root);
     });
   });
-  label.textContent = classes.map((c) => `${c}: ${WEAPONS.filter((w) => w.cls === c).map((w) => w.name).join(", ")}`).reverse().join("\n");
-  size = 13 * GAME.weaponScale;
+  label.textContent = classes.map((c) => `${c}: ${picked(WEAPONS).filter((w) => w.cls === c).map((w) => w.name).join(", ")}`).reverse().join("\n");
+  size = Math.max(13, 2.2 * Math.max(...classes.map((c) => picked(WEAPONS).filter((w) => w.cls === c).length))) * GAME.weaponScale;
   centreY = 1 + 1.8 * GAME.weaponScale;
 } else if (show === "pickups") {
   ([0, 1] as const).forEach((k) => {
@@ -74,20 +76,21 @@ if (show === "weapons") {
   size = 9;
   centreY = 2;
 } else if (show === "npcs") {
-  NPCS.forEach((n, i) => {
+  const list = picked(NPCS);
+  list.forEach((n, i) => {
     const g = npcGroup(n, i === 0, -0.5, 0.15);
-    g.position.set((i - (NPCS.length - 1) / 2) * 22, 0, 0);
+    g.position.set((i - (list.length - 1) / 2) * 22, 0, 0);
     g.rotation.y = 0.6 + yaw;
     room.stage.add(g);
   });
-  label.textContent = NPCS.map((n) => `${n.name}: ${n.weapon ?? (n.suicide ? "suicide" : "unarmed")}, ${n.hp} hp`).join("\n");
-  size = 22 * Math.max(1, NPCS.length / 3);
+  label.textContent = list.map((n) => `${n.name}: ${n.weapon ?? (n.suicide ? "suicide" : "unarmed")}, ${n.hp} hp`).join("\n");
+  size = 22 * Math.max(1, list.length / 3);
   centreY = 6;
 } else {
   const ids = show === "mechs" ? CHASSIS.map((c) => c.id) : [show];
   ids.forEach((id, i) => {
     const c = chassis(id);
-    const m = new MechModel(c, loadoutFor(id), PLAYER_COLORS[i]);
+    const m = new MechModel(c, loadoutFor(id), PLAYER_COLORS[i % PLAYER_COLORS.length]);
     m.root.userData.x = (i - (ids.length - 1) / 2) * 11 * K;
     m.setState(!dead);
     room.stage.add(m.root);

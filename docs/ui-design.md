@@ -63,9 +63,11 @@ Picking a mech or weapon opens a full-screen overlay:
 - **Sides:** the previous and next options, fully opaque, smaller and set back, with arrow buttons beside them.
 - **Below:** the stats panel, showing values, the difference from the equipped item and comparison bars. Weapons also get a damage-over-distance chart: the equipped weapon is a dashed line, and the optimal and max ranges are marked.
   - Weapon stats are the numbers from `data/weapons.json` plus the derived DPS values and the clip's total damage and time to empty; chassis stats include both turn rates.
-  - **Effects are spelled out** as fact lines under the stats (slow strength and time, mark bonus, splash, armour split between weapons/legs and torso, barrier size), since a bare number does not say what it does.
-  - The chart draws the weapon's real falloff shape; `OPT` and `MAX` markers merge when they coincide.
+  - Numbers that compare between weapons are stat rows, not facts: projectile speed (`Speed m/s`, projectiles and missiles only) and a launcher's `Dead zone m`.
+  - **Effects are spelled out** as fact lines under the stats (slow strength and time, mark bonus, splash, armour split between weapons/legs and torso, what a shield or barrier covers and soaks, the lock a launcher needs), since a bare number does not say what it does. Facts say what happens, not the plumbing (EZ-D "repairs you", not which part).
+  - The chart draws the weapon's real falloff shape; `OPT` and `MAX` markers merge when they coincide. A launcher's deadzone is a `MIN` marker with 0 damage before it.
 - **Bottom:** a row of name chips, plus Cancel and Equip. An item that does not fit (a shield on a hardpoint without room) can be looked at but not picked: its chip is dimmed, `INCOMPATIBLE` shows and Equip is disabled.
+- **Lock-on HUD:** a box over the locked target fills as the lock builds and turns red when locked; a launcher's range lamp and state (`LOCK 40%`, `LOCKED`) follow the lock, not the range-finder ([weapons.md](weapons.md#lock-on)).
 - **Stats show only what the item has.** A shield has no damage row, a passive has just its bonus and durability; comparison rows come from the item on show.
 
 ## Loadout summary
@@ -102,7 +104,7 @@ There is no preset screen. The five presets are simply there, in the hangar, on 
 - **Match over:** winner, then up to three **callouts** (top damage, top kills, best K/D — only shown if someone actually earned them) above the full results table. Terse labelled readouts, not icons or coloured badges, to match the rest of the HUD.
 - **First deploy:** a pilot enters a match undeployed, with the camera circling high over the arena. The menu is titled `DEPLOY` and holds the preset choice (above) and `DEPLOY`, which sends the pilot in as the selected preset (and grabs the mouse). Clicks on it don't grab the mouse. Once deployed, Esc gives the usual menu.
 - **Redeploy panel:** when destroyed, a panel replaces the cross: the timer (`REDEPLOY n`, then `READY`), the preset choice (above) and `DEPLOY`, locked until the timer is out. The panel also keeps clicks from grabbing the mouse.
-- **Effects strip** above the console: `SLOW`, `MARKED`, and a self-repair's progress (`CHARGE 40%`, then `REPAIR 60%`). A barrier shows as a bubble round the mech and its ammo on the weapon list; stowed weapons read `STOWED`.
+- **Effects strip** above the console: `SLOW`, `MARKED`, and a self-repair's progress (`CHARGE 40%`, then `REPAIR 60%`, percent of the way to full repair) with a filling bar under the word. A barrier shows as a bubble round the mech and its ammo on the weapon list; stowed weapons read `STOWED`.
 - **Messages:** short boxed uppercase lines. Points earned show as `+50 TANK`, `+60 REMNANT`, `REPAIRED`. Death uses a red-bordered box.
 
 ## Touch

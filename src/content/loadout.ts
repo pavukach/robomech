@@ -3,7 +3,8 @@ import { CHASSIS, chassis, type MountDef } from "./mechs";
 import { weaponOrNull, weaponsForClass, type WeaponDef } from "./weapons";
 
 /** a weapon fits a hardpoint of its own class that has any feature the weapon needs (shields need room beside the arm) */
-export const weaponFits = (m: MountDef, w: WeaponDef): boolean => w.cls === m.cls && (!w.fit || !!m.features?.includes(w.fit));
+export const weaponFits = (m: MountDef, w: WeaponDef): boolean =>
+  m.fixed ? w.id === m.fixed : w.cls === m.cls && (!w.fit || !!m.features?.includes(w.fit));
 
 /** bit (g - 1) set = the weapon fires when fire group g is active or everything fires (see docs/weapons.md#fire-groups) */
 const groupBit = (g: number): number => 1 << (g - 1);
@@ -20,7 +21,7 @@ export function defaultLoadout(chassisId: string): Loadout {
   const c = chassis(chassisId);
   return {
     chassis: c.id,
-    weapons: c.mounts.map((m) => weaponsForClass(m.cls).find((w) => weaponFits(m, w))?.id ?? null),
+    weapons: c.mounts.map((m) => m.fixed ?? weaponsForClass(m.cls).find((w) => weaponFits(m, w))?.id ?? null),
     groups: c.mounts.map((m) => groupBit(m.group)),
   };
 }

@@ -5,7 +5,7 @@ import { hex } from "./data";
 import { WEAPONS, weapon, type WeaponDef } from "./weapons";
 
 /** the hulls (src/models/npcs.ts): what they look like, where their turret sits and what hit boxes they have */
-export type NpcModel = "tank" | "sniper" | "hover" | "drone" | "bot" | "bomber" | "hauler";
+export type NpcModel = "tank" | "scout" | "siege" | "sniper" | "hover" | "drone" | "bot" | "bomber" | "hauler";
 
 /** ground: drives with gravity; hover: floats `hover` m over the ground and crosses holes; fly: floats too and moves in any direction */
 export type NpcMove = "ground" | "hover" | "fly";
@@ -109,6 +109,10 @@ export function npcRig(n: NpcDef): NpcRig | null {
   switch (n.model) {
     case "tank":
       return { ring: [0, hy * 2, -hz * 0.1], turret: { at: [0, hy * 0.3, 0], half: [hx * 0.52, hy * 0.3, hz * 0.4] }, trunnion: [0, hy * 1.0, hz * 0.3], gun: hz * 1.05, gunHalf: hx * 0.1 };
+    case "scout":
+      return { ring: [0, hy * 2, -hz * 0.15], turret: { at: [0, hy * 0.32, 0], half: [hx * 0.42, hy * 0.32, hz * 0.3] }, trunnion: [0, hy * 1.05, hz * 0.22], gun: hz * 0.95, gunHalf: hx * 0.085 };
+    case "siege":
+      return { ring: [0, hy * 2, -hz * 0.05], turret: { at: [0, hy * 0.34, -hz * 0.04], half: [hx * 0.5, hy * 0.34, hz * 0.4] }, trunnion: [0, hy * 1.1, hz * 0.3], gun: hz * 1.0, gunHalf: hx * 0.1 };
     case "sniper":
       return { ring: [0, hy * 2, -hz * 0.25], turret: { at: [0, hy * 0.3, -hz * 0.05], half: [hx * 0.42, hy * 0.3, hz * 0.32] }, trunnion: [0, hy * 1.0, hz * 0.15], gun: hz * 1.9, gunHalf: hx * 0.07 };
     case "hover":

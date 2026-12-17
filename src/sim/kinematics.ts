@@ -136,6 +136,11 @@ function boxLocal(v: V3, b: HitBox): V3 {
 /** a shield plate's hit box beside an arm: `out` metres outboard of the arm centre, half extents `half` */
 export type Cover = { out: number; half: V3 };
 
+/** shield chassis, shield turned forward: torso-local z of the plate's centre (x is 0). Shared by the hit box and the model. */
+export function coverFrontZ(c: ChassisDef, cv: Cover): number {
+  return c.dims.torso[2] + cv.half[0] + 1.5;
+}
+
 /**
  * `gear`: per mount, the weapon that has a box of its own (online, not a shield: that is `cover`), or null.
  * Stowed weapons (swap) have theirs where they are stowed.
@@ -177,6 +182,12 @@ export function hitBoxes(
   for (const [comp, side] of [["larm", 1], ["rarm", -1]] as const) {
     const cv = cover?.[comp];
     if (!cv) continue;
+    if (c.ability?.id === "shield" && p.mode) {
+      // turned forward: a wall across the front, in front of the torso
+      const f = yawRotate([0, 0, coverFrontZ(c, cv)], p.torsoYaw);
+      out.push({ comp, cx: p.x + f[0], cy: p.y + d.torsoY + d.armY, cz: p.z + f[2], yaw: p.torsoYaw, h: [cv.half[2], cv.half[1], cv.half[0]] });
+      continue;
+    }
     const o = yawRotate([side * (d.armX + cv.out), 0, 0], p.torsoYaw);
     out.push({ comp, cx: p.x + o[0], cy: p.y + d.torsoY + d.armY, cz: p.z + o[2], yaw: p.torsoYaw, h: cv.half });
   }

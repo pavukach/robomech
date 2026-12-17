@@ -70,11 +70,13 @@ export interface InputCmd {
 export type SnapMech = [number, number, number, number, number, number, number, number, number, number, number, number, number];
 
 /** fx: ["h", mechId, mountIdx, ex, ey, ez] hitscan tracer to end point
- *      ["p", mechId, mountIdx, seq, pellet, ox, oy, oz, dx, dy, dz] projectile spawn */
+ *      ["p", mechId, mountIdx, seq, pellet, ox, oy, oz, dx, dy, dz] projectile spawn
+ *      ["p", ..., dz, targetKey, climbTo] a lock-on missile: the target it homes on (pilot id, or -1 - NPC id) and the height it climbs to */
 export type Fx =
   | ["n", number, number, number, number, number, number, number, number] // NPC shot: weapon index, npc id, origin, dir
   | ["h", number, number, number, number, number]
-  | ["p", number, number, number, number, number, number, number, number, number, number];
+  | ["p", number, number, number, number, number, number, number, number, number, number]
+  | ["p", number, number, number, number, number, number, number, number, number, number, number, number];
 
 /** NPC: id, type index, x, y, z (the hull's base, as drawn), yaw, hp, flags (bit 0 = still on its parachute), gun yaw and
  *  pitch (world, rad, up positive), hull tilt (nose down, left side up) */
@@ -87,7 +89,7 @@ export interface Snapshot {
   k: number; // host tick
   a: number; // last processed input seq of recipient
   m: SnapMech[];
-  me?: { x: number; y: number; z: number; ly: number; ty: number; vy: number; g: number /* bit 0 grounded, bit 1 ability key held, bit 2 ability mode */; jc: number; sl: number; /* self-repair progress, s */ rp: number; /* ball roll velocity */ rx: number; rz: number; w: number[][] };
+  me?: { x: number; y: number; z: number; ly: number; ty: number; vy: number; g: number /* bit 0 grounded, bit 1 ability key held, bit 2 ability mode */; jc: number; sl: number; /* self-repair progress, s */ rp: number; /* ball roll velocity */ rx: number; rz: number; /* lock-on: target key, seconds built up, distance to it */ lk: number; lp: number; ld: number; w: number[][] };
   fx: Fx[];
   npc: SnapNpc[];
   pk: SnapPick[];

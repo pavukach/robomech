@@ -2,12 +2,12 @@ import { GAME } from "../content/data";
 import { prof } from "../core/profiler";
 import { getMap, type MapDef } from "../content/world";
 import { DESTRUCTION } from "../content/data";
-import { chassis, HP_PARTS, PITCH_MAX, PITCH_MIN, type ChassisDef, type Component, type HpPart, type V3 } from "../content/mechs";
+import { chassis, HP_PARTS, mountActive, PITCH_MAX, PITCH_MIN, type ChassisDef, type Component, type HpPart, type V3 } from "../content/mechs";
 import { falloff, weaponOrNull, type WeaponDef } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
 import { F_JUMP, F_REPAIR, type Fx, type GameMode, type HitMark, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type SnapMech, type Snapshot } from "../net/protocol";
 import { createKCC, createMechCollider, createWorld, destroyPieces, hitPiece, mechCapsule, mechMass, npcMass, Q_MOVE, Q_STATIC, RAPIER, stepWorld, type PhysWorld } from "./physics";
-import { repairing, stepMove, type MoveState, type Mover } from "./movement";
+import { needsRepair, repairing, stepMove, type MoveState, type Mover } from "./movement";
 import { DT, hitBoxes, lerpPose, normalize, pointBoxDist, rayBox, type Cover, type HitBox, type Pose } from "./kinematics";
 import { WeaponState, WState } from "./weaponState";
 import { barrier, mods } from "./passives";
@@ -16,6 +16,7 @@ import { Bot } from "./Bot";
 import { Raid, type Npc } from "./Raid";
 import { RAID } from "../content/npcs";
 import { sanitizeLoadout } from "../content/loadout";
+import { flightLimit, lockRay, newLock, newMissile, NO_LOCK, steer, type LockState, type Missile } from "./lock";
 
 /** max lag compensation in ticks (600 ms): client interp delay (≤ 20 ticks) + upstream latency */
 const REWIND_MAX = GAME.rewindMaxTicks;
@@ -55,11 +56,17 @@ interface SimMech {
   mark: { by: number; t: number; mul: number } | null;
   /** seconds since it last took damage (the regeneration passive waits for GAME.regenDelay) */
   sinceHit: number;
+  /** lock-on (sim/lock.ts), and the lock-speed tag its IC-L hits put on a target */
+  lock: LockState;
+  boost: { key: number; t: number; mul: number } | null;
 }
 
 interface Projectile {
   owner: number;
   mount: number;
+  /** a lock-on missile: the target it steers to and its guidance state */
+  target?: number;
+  missile?: Missile;
   def: Shot["def"];
   pos: V3;
   vel: V3;
@@ -149,6 +156,8 @@ export class HostSim {
       mark: null,
       score: 0,
       sinceHit: 0,
+      lock: newLock(),
+      boost: null,
     };
     this.mechs.set(info.id, m);
     collider.setEnabled(false);
@@ -197,6 +206,8 @@ export class HostSim {
     m.st = { x: best.x, y: this.groundY(best.x, best.z) + 3, z: best.z, legYaw: yaw, torsoYaw: yaw, vy: 0, grounded: false, jumpCd: 0, slow: 0, rep: 0, mode: 0, abHeld: false, rx: 0, rz: 0 };
     m.pitch = 0;
     m.mark = null;
+    m.lock = newLock();
+    m.boost = null;
     m.hp = { ...c.hp };
     m.alive = true;
     m.respawn = 0;
@@ -260,6 +271,8 @@ export class HostSim {
       m.respawn = respawn;
       m.hp = { torso: hpT, legs: hpL };
       m.mark = null;
+      m.lock = newLock();
+      m.boost = null;
       m.weapons = c.mounts.map((_, i) => {
         const w = weaponOrNull(m.loadout.weapons[i]);
         if (!w) return null;
@@ -290,6 +303,7 @@ export class HostSim {
     if (!me || !m.alive || ![me.x, me.y, me.z, me.ly, me.ty, me.vy].every(Number.isFinite)) return;
     m.st = { ...m.st, x: me.x, y: me.y, z: me.z, legYaw: me.ly, torsoYaw: me.ty, vy: me.vy, grounded: !!(me.g & 1), abHeld: !!(me.g & 2), mode: (me.g >> 2) & 1, jumpCd: me.jc, slow: me.sl, rep: me.rp ?? 0, rx: me.rx, rz: me.rz };
     if (Array.isArray(me.w)) m.weapons.forEach((w, i) => w && Array.isArray(me.w[i]) && me.w[i].length && w.load(me.w[i]));
+    if (Number.isFinite(me.lk) && Number.isFinite(me.lp)) m.lock = { key: me.lk, t: me.lp, dist: Number(me.ld) || 0 };
     m.mover.collider.setTranslation({ x: me.x, y: me.y + mechCapsule(m.chassis).centerY, z: me.z });
   }
 
@@ -303,6 +317,7 @@ export class HostSim {
     prof.begin("mechs");
     for (const m of this.mechs.values()) {
       if (m.mark && (m.mark.t -= DT) <= 0) m.mark = null;
+      if (m.boost && (m.boost.t -= DT) <= 0) m.boost = null;
       this.regen(m);
       if (m.bot) prof.time("bots", () => this.queueInputs(m.info.id, [m.bot!.think(this, m.info.id, m.lastSeq + 1)]));
       m.credit = Math.min(MAX_INPUT_CREDIT, m.credit + 1);
@@ -347,34 +362,110 @@ export class HostSim {
     m.lastSeq = cmd.s;
     if (!m.alive) return;
     const legsBroken = m.hp.legs <= 0;
-    stepMove(m.mover, m.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0, repair: (cmd.f & F_REPAIR) !== 0 }, legsBroken, DT, mods(m.chassis, m.weapons, m.st.mode));
-    // self-repair: past the charge, everything comes back to full over the repair time (a tick's share per input)
+    stepMove(m.mover, m.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0, repair: (cmd.f & F_REPAIR) !== 0, damaged: needsRepair(m.chassis, m.hp, m.weapons) }, legsBroken, DT, mods(m.chassis, m.weapons, m.st.mode));
+    // self-repair: past the charge, everything gains a share of its max per tick, so zero to full takes the repair time and a
+    // lightly damaged mech is done sooner (the next input sees nothing damaged and ends it)
     if (repairing(m.st)) this.repair(m, DT / GAME.repair.time);
     this.pushFrom(m.mover.kcc, m.mover.collider, mechMass(m.chassis));
     m.pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, Number(cmd.p) || 0));
+    this.stepLock(m, cmd);
     this.shots.length = 0;
-    stepWeapons(m.chassis, m.loadout, m.weapons, this.pose(m), cmd, m.info.id, DT, this.shots, m.st.mode, m.st.rep > 0);
+    stepWeapons(m.chassis, m.loadout, m.weapons, this.pose(m), cmd, m.info.id, DT, this.shots, m.st.mode, m.st.rep > 0, m.lock);
     for (const s of this.shots) {
       if (s.def.kind === "hitscan") {
         const end = this.hitscan(m, s, cmd.rt);
         this.fx.push({ owner: m.info.id, fx: ["h", m.info.id, s.mount, r2(end[0]), r2(end[1]), r2(end[2])] });
       } else {
         const sp = s.def.projectileSpeed ?? 100;
+        const missile = s.def.lock && s.target !== undefined ? newMissile(s.origin, s.dist ?? 0, s.def.lock) : undefined;
+        if (missile) missile.climbTo = Math.round(missile.climbTo * 10) / 10; // as the clients get it
         this.projectiles.push({
           owner: m.info.id,
           mount: s.mount,
+          target: missile ? s.target : undefined,
+          missile,
           def: s.def,
           pos: [...s.origin],
           vel: [s.dir[0] * sp, s.dir[1] * sp, s.dir[2] * sp],
           travelled: 0,
           lag: Math.max(0, Math.min(REWIND_MAX, this.tick - (Number(cmd.rt) || this.tick))),
         });
-        this.fx.push({
-          owner: m.info.id,
-          fx: ["p", m.info.id, s.mount, cmd.s, s.pellet, r2(s.origin[0]), r2(s.origin[1]), r2(s.origin[2]), r3(s.dir[0]), r3(s.dir[1]), r3(s.dir[2])],
-        });
+        const fx = ["p", m.info.id, s.mount, cmd.s, s.pellet, r2(s.origin[0]), r2(s.origin[1]), r2(s.origin[2]), r3(s.dir[0]), r3(s.dir[1]), r3(s.dir[2])];
+        if (missile) fx.push(s.target!, Math.round(missile.climbTo * 10) / 10);
+        this.fx.push({ owner: m.info.id, fx: fx as Fx });
       }
     }
+  }
+
+  /** world point a lock aims for on a target (pilot id, or -1 - NPC id), its size, and whether it can be locked */
+  private lockTarget(key: number): { at: V3; r: number } | null {
+    if (key >= 0) {
+      const o = this.mechs.get(key);
+      if (!o || !o.alive) return null;
+      return { at: [o.st.x, o.st.y + o.chassis.dims.torsoY, o.st.z], r: o.chassis.dims.radius };
+    }
+    const n = this.raid?.npcs.get(-1 - key);
+    if (!n || n.dropping) return null;
+    return { at: [n.x, n.y + n.type.half[1], n.z], r: Math.max(n.type.half[0], n.type.half[2]) };
+  }
+
+  /** the pilot's lock-on (docs/weapons.md#lock-on): the enemy nearest the aim point, within the cone (walls don't block it), builds the lock; losing it drains it */
+  private stepLock(m: SimMech, cmd: InputCmd): void {
+    const L = m.lock;
+    let reach = 0;
+    const need = GAME.lock.time;
+    m.weapons.forEach((w, i) => {
+      if (w?.def.lock && w.hp > 0 && mountActive(m.chassis, i, m.st.mode)) reach = Math.max(reach, w.def.range);
+    });
+    if (reach <= 0) {
+      L.key = NO_LOCK;
+      L.t = 0;
+      return;
+    }
+    const eye: V3 = [m.st.x, m.st.y + m.chassis.dims.torsoY, m.st.z];
+    const cam = lockRay(m.chassis, [m.st.x, m.st.y, m.st.z], cmd.y, Math.max(PITCH_MIN, Math.min(PITCH_MAX, Number(cmd.p) || 0)));
+    const cone = Math.cos((GAME.lock.coneDeg * Math.PI) / 180);
+    let best = NO_LOCK;
+    let bestCos = -2;
+    const consider = (key: number): void => {
+      const t = this.lockTarget(key);
+      if (!t) return;
+      const d = Math.hypot(t.at[0] - eye[0], t.at[1] - eye[1], t.at[2] - eye[2]);
+      if (d > reach || d < 1) return;
+      // how well the target sits under the crosshair, seen from the camera (not from the torso)
+      const vx = t.at[0] - cam.origin[0];
+      const vy = t.at[1] - cam.origin[1];
+      const vz = t.at[2] - cam.origin[2];
+      const dc = Math.hypot(vx, vy, vz) || 1;
+      const c = (cam.dir[0] * vx + cam.dir[1] * vy + cam.dir[2] * vz) / dc;
+      // the cone widens by the target's own size, so a big mech up close is not lost to a tiny cone
+      if (c < Math.min(cone, Math.cos(Math.atan(t.r / dc) + (GAME.lock.coneDeg * Math.PI) / 180)) || c <= bestCos) return;
+      best = key;
+      bestCos = c;
+    };
+    for (const o of this.mechs.values()) {
+      if (o === m || !o.alive) continue;
+      if (this.cfg.mode === "tdm" && o.info.team === m.info.team) continue;
+      consider(o.info.id);
+    }
+    if (this.raid) for (const n of this.raid.npcs.keys()) consider(-1 - n);
+    if (best !== NO_LOCK && best === L.key) {
+      const boosted = m.boost && m.boost.key === best ? m.boost.mul : 1;
+      L.t = Math.min(need + 0.5, L.t + DT * boosted);
+    } else {
+      // another target (or none): what was built drains first, then the new target starts from nothing
+      L.t = Math.max(0, L.t - DT * GAME.lock.loss);
+      if (L.t <= 0) {
+        L.key = best;
+        L.t = 0;
+      }
+    }
+    const t = L.key === NO_LOCK ? null : this.lockTarget(L.key);
+    if (!t) {
+      L.key = NO_LOCK;
+      L.t = 0;
+      L.dist = 0;
+    } else L.dist = Math.hypot(t.at[0] - eye[0], t.at[1] - eye[1], t.at[2] - eye[2]);
   }
 
   /** returns end point */
@@ -423,6 +514,11 @@ export class HostSim {
     const keep: Projectile[] = [];
     for (const p of this.projectiles) {
       p.vel[1] -= (p.def.gravity ?? 0) * DT;
+      if (p.missile && p.target !== undefined && p.def.lock) {
+        // a missile whose target is gone flies on straight
+        const t = this.lockTarget(p.target);
+        if (t) steer(p.missile, p.pos, p.vel, t.at, p.def.lock, DT);
+      }
       const seg: V3 = [p.vel[0] * DT, p.vel[1] * DT, p.vel[2] * DT];
       const len = Math.hypot(seg[0], seg[1], seg[2]);
       const dir = normalize(seg);
@@ -468,7 +564,7 @@ export class HostSim {
       }
       p.pos = add(p.pos, seg, 1);
       p.travelled += len;
-      if (p.travelled < p.def.range) keep.push(p);
+      if (p.travelled < (p.missile ? flightLimit(p.def) : p.def.range)) keep.push(p);
     }
     this.projectiles = keep;
   }
@@ -563,6 +659,7 @@ export class HostSim {
   private damageNpc(n: Npc, amount: number, attacker: SimMech | null, at?: V3, def?: WeaponDef): void {
     if (!this.raid?.npcs.has(n.id) || amount <= 0) return;
     if (attacker) amount *= Raid.bonus(attacker);
+    if (attacker && def?.lockBoost) attacker.boost = { key: -1 - n.id, t: def.lockBoost.time, mul: def.lockBoost.mul };
     const applied = Math.min(amount, n.hp);
     n.hp -= amount;
     if (attacker) {
@@ -617,6 +714,7 @@ export class HostSim {
     if (!attacker || !t.alive) return;
     if (this.cfg.mode === "tdm" && attacker.info.team === t.info.team) return;
     if (def.slow) t.st.slow = Math.max(t.st.slow, def.slow);
+    if (def.lockBoost) attacker.boost = { key: t.info.id, t: def.lockBoost.time, mul: def.lockBoost.mul };
     if (def.mark) t.mark = { by: attacker.info.id, t: def.mark.time, mul: def.mark.mul };
   }
 
@@ -934,6 +1032,9 @@ export class HostSim {
         rp: m.st.rep,
         rx: m.st.rx,
         rz: m.st.rz,
+        lk: m.lock.key,
+        lp: m.lock.t,
+        ld: m.lock.dist,
         w: m.weapons.map((w) => (w ? w.serialize() : [])),
       };
     }

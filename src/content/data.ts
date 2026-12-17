@@ -20,6 +20,9 @@ export interface GameData {
   repair: { charge: number; time: number; speedMul: number; reloadMul: number };
   /** a regeneration passive (RGN-M) works only this many seconds after the last hit taken */
   regenDelay: number;
+  /** lock-on (docs/weapons.md#lock-on): held `time` s, the lock lets every launcher fire; a target within `coneDeg` of the aim point can be locked; lost progress drains at `loss` s per second;
+   *  a missile may fly `flight` times its weapon's range along its path */
+  lock: { time: number; coneDeg: number; loss: number; flight: number };
   /** share of passive armour that applies to hits on the torso (weapons and legs get all of it) */
   armourTorso: number;
   /** mech models are drawn at this fraction of their real size and scaled up (docs/models.md) */

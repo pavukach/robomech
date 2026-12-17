@@ -1103,6 +1103,47 @@ input[type="number"]::-webkit-outer-spin-button {
   background: var(--amber);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6);
 }
+/* lock-on marker over the target: a box that fills as the lock builds, solid when locked */
+.hud-lock {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 54px;
+  height: 54px;
+  margin: -27px 0 0 -27px;
+  border: 2px solid var(--amber);
+  display: none;
+  pointer-events: none;
+}
+.hud-lock i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--amber);
+  opacity: 0.28;
+}
+.hud-lock span {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  color: var(--amber);
+}
+.hud-lock.locked {
+  border-color: var(--red);
+  box-shadow: 0 0 8px var(--red);
+}
+.hud-lock.locked i {
+  background: var(--red);
+}
+.hud-lock.locked span {
+  color: var(--red);
+}
 .hud-range {
   position: absolute;
   left: 50%;
@@ -1331,6 +1372,28 @@ input[type="number"]::-webkit-outer-spin-button {
   font-size: 13px;
   letter-spacing: 0.16em;
   color: var(--yellow);
+}
+.hud-fx .fx {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  text-align: center;
+}
+.hud-fx .fx.repair {
+  color: var(--green);
+}
+/* charging and repairing: the bar under the word fills with progress */
+.hud-fx .fx-bar {
+  display: block;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.hud-fx .fx-bar b {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: currentColor;
 }
 .hud-center.show {
   display: block;

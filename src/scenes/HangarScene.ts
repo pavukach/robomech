@@ -71,11 +71,13 @@ export class HangarScene implements Scene {
             { class: "mount" },
             h("span", { class: `badge cls-${m.cls}` }, m.cls[0].toUpperCase()),
             h("span", { class: "mount-name" }, m.name),
-            h("button", { class: "btn weapon-btn", onclick: () => this.pickWeapon(i) }, w?.name ?? "—"),
+            m.fixed
+              ? h("button", { class: "btn weapon-btn", disabled: true }, w?.name ?? "—")
+              : h("button", { class: "btn weapon-btn", onclick: () => this.pickWeapon(i) }, w?.name ?? "—"),
             h(
               "div",
               { class: "grp-group" },
-              ...Array.from({ length: GAME.fireGroups }, (_, g) =>
+              ...Array.from({ length: m.fixed ? 0 : GAME.fireGroups }, (_, g) =>
                 h(
                   "button",
                   {

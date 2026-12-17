@@ -1,7 +1,7 @@
 [
   {
     "id": "wisp",
-    "name": "WISP",
+    "name": "WISP-R",
     "speed": 45,
     "legTurnRate": 7,
     "torsoTurnRate": 5.5,
@@ -72,7 +72,7 @@
   },
   {
     "id": "bastion",
-    "name": "BASTION",
+    "name": "BASTION-X",
     "speed": 28,
     "legTurnRate": 3.8,
     "torsoTurnRate": 3.4,
@@ -102,7 +102,7 @@
   },
   {
     "id": "ibex",
-    "name": "IBEX",
+    "name": "IBEX Mk. I",
     "speed": 31,
     "legTurnRate": 4.8,
     "torsoTurnRate": 3.6,
@@ -211,10 +211,17 @@
   },
   {
     "id": "goliath",
-    "name": "GOLIATH",
+    "name": "GOLIATH Mod. B",
     "speed": 12,
     "legTurnRate": 1.9,
     "torsoTurnRate": 2.2,
+    "ability": {
+      "id": "turbo",
+      "name": "Turbo",
+      "speedMul": 1.6,
+      "reloadMul": 0.5,
+      "cooldown": 2
+    },
     "hp": {
       "torso": 3300,
       "legs": 2400
@@ -239,5 +246,174 @@
       { "id": "ct", "name": "Chest", "cls": "light", "comp": "torso", "offset": [0, -0.5, 4.5], "group": 1 }
     ],
     "color": "#7f8a6e"
+  },
+  {
+    "id": "paladin",
+    "name": "PALADIN MK. II",
+    "speed": 27,
+    "legTurnRate": 3.8,
+    "torsoTurnRate": 3.3,
+    "ability": {
+      "id": "shield",
+      "name": "Guard",
+      "speedMul": 0.75,
+      "cooldown": 1.5
+    },
+    "hp": {
+      "torso": 2000,
+      "legs": 1450
+    },
+    "dims": {
+      "legH": 9,
+      "legX": 2.375,
+      "legBox": [3.5, 4.5, 2.5],
+      "torsoY": 12.25,
+      "torso": [4, 3, 3.25],
+      "armX": 5.75,
+      "armY": -0.5,
+      "arm": [1.375, 2.5, 2.25],
+      "radius": 3.75,
+      "height": 15.5
+    },
+    "mounts": [
+      { "id": "la", "name": "Shield", "cls": "medium", "comp": "larm", "offset": [5.75, -2, 2.5], "group": 1, "fixed": "sh-ld" },
+      { "id": "ra", "name": "Right Arm", "cls": "heavy", "comp": "rarm", "offset": [-5.75, -2, 2.5], "group": 1 },
+      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-2.75, 3.875, 0.75], "group": 1, "offInMode": true }
+    ],
+    "color": "#8a93a8"
+  },
+  {
+    "id": "fortress",
+    "name": "FORTRESS-S",
+    "speed": 11,
+    "legTurnRate": 1.8,
+    "torsoTurnRate": 2.1,
+    "ability": {
+      "id": "siege",
+      "name": "Siege",
+      "speedMul": 0,
+      "reloadMul": 2,
+      "cooldown": 2
+    },
+    "hp": {
+      "torso": 3200,
+      "legs": 2300
+    },
+    "dims": {
+      "legH": 9.5,
+      "legX": 3.25,
+      "legBox": [4.75, 4.75, 3.25],
+      "torsoY": 13.75,
+      "torso": [5.5, 3.75, 4.25],
+      "armX": 7.75,
+      "armY": -0.75,
+      "arm": [2, 3, 3],
+      "radius": 5,
+      "height": 18
+    },
+    "mounts": [
+      { "id": "la", "name": "Left Arm", "cls": "heavy", "comp": "larm", "offset": [7.75, -2.5, 3.25], "group": 1 },
+      { "id": "ra", "name": "Right Arm", "cls": "heavy", "comp": "rarm", "offset": [-7.75, -2.5, 3.25], "group": 1 },
+      { "id": "ct", "name": "Top", "cls": "heavy", "comp": "torso", "offset": [0, 5.2, 0.5], "group": 1 }
+    ],
+    "color": "#7a7f6a"
+  },
+  {
+    "id": "goliath-l",
+    "name": "GOLIATH-L",
+    "speed": 12,
+    "legTurnRate": 1.9,
+    "torsoTurnRate": 2.2,
+    "ability": {
+      "id": "turbo",
+      "name": "Turbo",
+      "speedMul": 1.6,
+      "reloadMul": 0.5,
+      "cooldown": 2
+    },
+    "hp": {
+      "torso": 3300,
+      "legs": 2400
+    },
+    "dims": {
+      "legH": 9.5,
+      "legX": 3.25,
+      "legBox": [4.75, 4.75, 3.25],
+      "torsoY": 13.75,
+      "torso": [5.5, 3.75, 4.25],
+      "armX": 7.75,
+      "armY": -0.75,
+      "arm": [2, 3, 3],
+      "radius": 5,
+      "height": 18
+    },
+    "mounts": [
+      { "id": "la", "name": "Left Arm", "cls": "light", "comp": "larm", "offset": [7.75, -2.5, 3.25], "group": 1 },
+      { "id": "ra", "name": "Right Arm", "cls": "light", "comp": "rarm", "offset": [-7.75, -2.5, 3.25], "group": 1 },
+      { "id": "ls", "name": "Left Shoulder", "cls": "light", "comp": "torso", "offset": [3.75, 4.875, 0], "group": 1 },
+      { "id": "rs", "name": "Right Shoulder", "cls": "light", "comp": "torso", "offset": [-3.75, 4.875, 0], "group": 1 },
+      { "id": "ct", "name": "Chest", "cls": "light", "comp": "torso", "offset": [0, -0.5, 4.5], "group": 1 }
+    ],
+    "color": "#8f8a6a"
+  },
+  {
+    "id": "kestrel",
+    "name": "KESTREL",
+    "speed": 50,
+    "legTurnRate": 8,
+    "torsoTurnRate": 6,
+    "hp": {
+      "torso": 1500,
+      "legs": 1050
+    },
+    "dims": {
+      "legH": 8,
+      "legX": 1.75,
+      "legBox": [2.5, 4, 2],
+      "torsoY": 10.25,
+      "torso": [2.75, 2.25, 2.5],
+      "armX": 4,
+      "armY": -0.25,
+      "arm": [1, 1.875, 1.75],
+      "radius": 2.75,
+      "height": 12.5
+    },
+    "mounts": [
+      { "id": "la", "name": "Left Arm", "cls": "light", "comp": "larm", "offset": [4, -1.25, 2], "group": 1 },
+      { "id": "ra", "name": "Right Arm", "cls": "light", "comp": "rarm", "offset": [-4, -1.25, 2], "group": 1 },
+      { "id": "rs", "name": "Right Shoulder", "cls": "medium", "comp": "torso", "offset": [-2, 3, 0.5], "group": 1 }
+    ],
+    "color": "#9fb3c4"
+  },
+  {
+    "id": "bulwark",
+    "name": "BULWARK",
+    "speed": 18,
+    "legTurnRate": 2.2,
+    "torsoTurnRate": 2.5,
+    "hp": {
+      "torso": 3800,
+      "legs": 2800
+    },
+    "dims": {
+      "legH": 9.5,
+      "legX": 3.25,
+      "legBox": [4.75, 4.75, 3.25],
+      "torsoY": 13.75,
+      "torso": [5.5, 3.75, 4.25],
+      "armX": 7.75,
+      "armY": -0.75,
+      "arm": [2, 3, 3],
+      "radius": 5,
+      "height": 18
+    },
+    "mounts": [
+      { "id": "la", "name": "Left Arm", "cls": "heavy", "comp": "larm", "offset": [7.75, -2.5, 3.25], "group": 1 },
+      { "id": "ra", "name": "Right Arm", "cls": "heavy", "comp": "rarm", "offset": [-7.75, -2.5, 3.25], "group": 1 },
+      { "id": "ls", "name": "Left Shoulder", "cls": "medium", "comp": "torso", "offset": [3.75, 4.875, 0], "group": 1 },
+      { "id": "rs", "name": "Right Shoulder", "cls": "medium", "comp": "torso", "offset": [-3.75, 4.875, 0], "group": 1 },
+      { "id": "ct", "name": "Chest", "cls": "light", "comp": "torso", "offset": [0, -0.5, 4.5], "group": 1 }
+    ],
+    "color": "#6f7a62"
   }
 ]

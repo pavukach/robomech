@@ -6,10 +6,10 @@ import * as THREE from "three";
 import { BARREL, designChassis, mountActive, MECH_SCALE, type ChassisDef, type MountDef } from "../content/mechs";
 import { weaponOrNull, type WeaponDef } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
-import { weaponPlace, type Pose } from "../sim/kinematics";
+import { coverFrontZ, weaponPlace, type Cover, type Pose } from "../sim/kinematics";
 import { Parts, type Mat } from "../models/kit";
 import { hipJoints, legLengths, MECH_MODELS, type MechSpec } from "../models/mechs";
-import { modelScale, WEAPON_MODELS } from "../models/weapons";
+import { modelScale, SHIELD_CENTRE, WEAPON_MODELS } from "../models/weapons";
 
 export type Built = [Mat, THREE.BufferGeometry][];
 
@@ -234,6 +234,9 @@ export class MechModel {
   /** swap chassis: per mount, whether its weapon moves to a stow pose, and how far it is (0 = out .. 1 = stowed) */
   private stows: boolean[] = [];
   private stowT: number[] = [];
+  /** shield chassis: per mount, the shield plate's cover (it swings to the front with the ability mode), else null */
+  private turns: (Cover | null)[] = [];
+  private turnT: number[] = [];
   /** the first update puts the weapons straight where they belong, no animation */
   private posed = false;
   /** real chassis (speed, stride) and its design-space twin (everything drawn) */
@@ -331,7 +334,9 @@ export class MechModel {
       // shields are modelled for the left arm; the right arm gets the mirror image
       this.flip.push(def?.model === "shield" && mount.offset[0] < 0 ? -1 : 1);
       node.scale.x = this.flip[i];
-      if (mount.comp === "torso") {
+      // shield chassis: the plate hangs on the torso, so it doesn't pitch with the arm and can swing round to the front
+      this.turns.push(c.ability?.id === "shield" && def?.kind === "shield" && def.cover ? def.cover : null);
+      if (mount.comp === "torso" || this.turns[i]) {
         node.position.set(...mount.offset);
         this.torso.add(node);
       } else {
@@ -343,6 +348,7 @@ export class MechModel {
       // a shield plate has nothing to stow: it stays beside its arm
       this.stows.push(c.ability?.id === "swap" && !!mount.stow && def?.kind !== "shield");
       this.stowT.push(0);
+      this.turnT.push(0);
     });
   }
 
@@ -510,6 +516,22 @@ export class MechModel {
       if (arm) node.position.set(pl.at[0] - arm.position.x, pl.at[1] - arm.position.y, pl.at[2] - arm.position.z);
       else node.position.set(...pl.at);
       node.rotation.set(-pl.pitch, pl.turn, 0);
+      const cv = this.turns[i];
+      if (cv) {
+        // guard: the plate swings from beside the arm to the front (same place as the hit box, coverFrontZ)
+        const tt = (this.turnT[i] = this.posed ? Math.max(0, Math.min(1, this.turnT[i] + Math.sign(mode - this.turnT[i]) * (dt / STOW_TIME))) : mode);
+        const kt = tt * tt * (3 - 2 * tt);
+        const f = this.flip[i];
+        const th = -f * kt * (Math.PI / 2);
+        const [cx, , cz] = SHIELD_CENTRE;
+        // the plate's centre after the turn (the node is mirrored first on the right arm), and where it should end up
+        const rx = f * cx * Math.cos(th) + cz * Math.sin(th);
+        const rz = -f * cx * Math.sin(th) + cz * Math.cos(th);
+        const wz = coverFrontZ(this.dc, { out: cv.out / MECH_SCALE, half: [cv.half[0] / MECH_SCALE, cv.half[1] / MECH_SCALE, cv.half[2] / MECH_SCALE] });
+        const o = this.dc.mounts[i].offset;
+        node.position.set(o[0] * (1 - kt) - rx * kt, o[1], o[2] * (1 - kt) + (wz - rz) * kt);
+        node.rotation.set(0, th, 0);
+      }
       // roll: the weapons retract into the ball, shrinking as they sink towards its centre
       if (rt) {
         node.position.multiplyScalar(1 - rt);
@@ -694,8 +716,9 @@ export class WeaponModel {
   constructor(def: WeaponDef) {
     const g = new THREE.Group();
     meshes(g, weaponGeo(def), this.pal, def.color);
-    // centre the model on its length
-    g.position.z = -BARREL[def.cls] / MECH_SCALE / 2;
+    // spin about the model's own centre (its bounds seen from above), not the hardpoint
+    const c = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3());
+    g.position.set(-c.x, 0, -c.z);
     this.root.add(g);
   }
 

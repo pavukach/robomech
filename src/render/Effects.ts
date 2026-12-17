@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { MECH_SCALE as S, type V3 } from "../content/mechs";
-import { falloff, type WeaponDef } from "../content/weapons";
+import { falloff, type WeaponDef, type WeaponModel } from "../content/weapons";
+import { flightLimit, steer, type Missile } from "../sim/lock";
 
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
 const SPHERE = new THREE.SphereGeometry(1, 16, 12);
@@ -15,6 +16,8 @@ const CYL_FADE = (() => {
 })();
 
 /** impact size and brightness from the damage multiplier at that distance: full damage reads big and bright */
+/** weapons whose hitscan shots draw as beams (the laser family and EZ-D's drain beam) */
+const BEAMS = new Set<WeaponModel>(["laser", "laserMx", "laserHx", "laserHy", "leech"]);
 const impactSize = (mul: number) => 0.35 + 0.65 * mul;
 const impactBright = (mul: number) => 0.3 + 0.7 * mul;
 
@@ -38,6 +41,9 @@ interface Proj {
   own: boolean;
   /** seconds it is behind where it really is (drawn late, from a gun on the delayed timeline): it flies faster until caught up */
   behind: number;
+  /** lock-on missile: who it homes on (key, see sim/lock.ts) and its guidance state; flies like the host's */
+  target?: number;
+  missile?: Missile;
 }
 
 export type Raycaster = (o: V3, dir: V3, len: number, own: boolean) => number | null;
@@ -90,9 +96,9 @@ export class Effects {
     if (len < 0.01) return;
     // lasers get a thicker, longer-lived beam as the class grows; seer beams are hair-thin
     // (a rapid-fire laser, Laser-HY, is a stream of thin short beams instead)
-    const laser = def.model === "laser";
+    const laser = BEAMS.has(def.model);
     const rapid = def.fireRate >= 8;
-    const thick = S * (laser ? (rapid ? 0.05 : { light: 0.07, medium: 0.11, heavy: 0.2 }[def.cls]) : def.model === "seer" ? 0.03 : 0.05);
+    const thick = S * (laser ? (rapid ? 0.05 : { light: 0.07, medium: 0.11, heavy: 0.2 }[def.cls]) : def.model === "seer" || def.model === "seerM" ? 0.03 : 0.05);
     const life = laser && !rapid ? 0.12 + (def.cls === "heavy" ? 0.12 : 0) : 0.07;
     const mat = this.take(hit === null ? "fade" : "add", def.color, 0.9);
     const m = new THREE.Mesh(hit === null ? CYL_FADE : CYL, mat);
@@ -139,7 +145,11 @@ export class Effects {
     this.flash(p, 0xffffff, r * 0.4, 0.12, impactBright(mul));
   }
 
-  spawnProjectile(id: string, origin: V3, dir: V3, def: WeaponDef, own: boolean, behind = 0) {
+  /** where a missile's target is now (pilot id, or -1 - NPC id); null when it is gone */
+  targetPos: ((key: number) => V3 | null) | null = null;
+
+  /** `lock`: a lock-on missile's target key and the height it climbs to */
+  spawnProjectile(id: string, origin: V3, dir: V3, def: WeaponDef, own: boolean, behind = 0, lock?: { target: number; climbTo: number }) {
     if (this.projs.has(id)) return;
     let mat = this.projMats.get(def.color);
     if (!mat) {
@@ -159,6 +169,8 @@ export class Effects {
       def,
       own,
       behind,
+      target: lock?.target,
+      missile: lock && def.lock ? { climbTo: lock.climbTo, diving: false } : undefined,
     };
     mesh.position.copy(p.pos);
     this.scene.add(mesh);
@@ -185,6 +197,14 @@ export class Effects {
       p.behind -= extra;
       const pdt = dt + extra;
       p.vel.y -= p.gravity * pdt;
+      if (p.missile && p.target !== undefined && p.def.lock) {
+        const t = this.targetPos?.(p.target);
+        if (t) {
+          const v: V3 = [p.vel.x, p.vel.y, p.vel.z];
+          steer(p.missile, [p.pos.x, p.pos.y, p.pos.z], v, t, p.def.lock, pdt);
+          p.vel.set(v[0], v[1], v[2]);
+        }
+      }
       const step = this.tmp.copy(p.vel).multiplyScalar(pdt);
       const len = step.length();
       const dir: V3 = [step.x / len, step.y / len, step.z / len];
@@ -199,7 +219,7 @@ export class Effects {
       p.travelled += len;
       p.mesh.position.copy(p.pos);
       p.mesh.lookAt(this.tmp.copy(p.pos).add(p.vel));
-      if (p.travelled > p.def.range) this.removeProj(id);
+      if (p.travelled > (p.missile ? flightLimit(p.def) : p.def.range)) this.removeProj(id);
     }
   }
 

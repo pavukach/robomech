@@ -8,9 +8,9 @@ A weapon only fits a hardpoint of its own class (light / medium / heavy). Chassi
 
 | Class | Weapons |
 |---|---|
-| Light | **Needler** close-range stream · **Laser** single-shot beam, cannon range · **Seer-S** long-range, no falloff, low DPS · **Sling** slow-bullet revolver |
-| Medium | **Vulkan-L** machine gun, big clip · **Laser-MX** · **Salvo** close missile volley · **Seer-M** like Seer-S, weak up close · **Cooker** plasma, shallow falloff · **Pnch** single-shot cannon |
-| Heavy | **Vulkan-H** heavy machine gun, big clip, best up close · **Laser-HX** hardest hitscan · **Laser-HY** rapid-fire beam, never reloads, shorter range than the other lasers · **Burst** clip-fed rocket launcher, gradual falloff · **Pnch-S** two-barrel Pnch · **Pnch-R** long-range flat shell |
+| Light | **Needler** close-range stream · **Laser** single-shot beam, cannon range · **Seer-S** long-range, no falloff, low DPS · **Sling** slow-bullet revolver · **ML Mk. I** short-medium range, 4 missiles that reload together, rain down on the target · **ML Mk. II** longer range, deadzone |
+| Medium | **Vulkan-L** machine gun, big clip · **Laser-MX** · **Salvo** close missile volley · **ML Mk. III** big range, deadzone, more missiles · **ML Mk. I mod. B** short-medium range, flat flight, doesn't rise high · **Seer-M** like Seer-S, weak up close · **Cooker** plasma, shallow falloff · **Pnch** single-shot cannon |
+| Heavy | **Vulkan-H** heavy machine gun, big clip, best up close · **Laser-HX** hardest hitscan · **Laser-HY** rapid-fire beam, never reloads, shorter range than the other lasers · **ML Mk. IV** · **ML Mk. I mod. J** (missile launchers: [lock-on](#lock-on)) · **Burst** clip-fed rocket launcher, gradual falloff · **Pnch-S** two-barrel Pnch · **Pnch-R** long-range flat shell |
 
 **Lasers and cannons share a range** (medium, a little under the Seers), but lasers are the sustained-damage pick (higher DPS, hitscan, fast reload) and cannons the alpha pick (one huge hit, then a long reload). Pnch-R is the sniper. Laser-HY plays like the old Vulkan-H: a continuous stream at close range.
 
@@ -21,6 +21,7 @@ Not everything on a hardpoint shoots. These are meant as **additions**: a good l
 | Class | Weapon | What it does |
 |---|---|---|
 | Light | **IC-S Mk. IV** | Low-damage spray; each hit **slows** the target for a moment (refreshed by every hit). |
+| Light | **IC-S Mk. IV mod. L** | The same spray, but a hit **speeds up your lock-on** to that target for a few seconds instead of slowing it. |
 | Light | **PLT-L** | Passive: takes a share off the damage you receive. It protects **weapons and legs** in full and the **torso** only partly, so it is worth less than a weapon for survival of the mech itself. |
 | Light | **SRV-L** | Passive: faster movement and turning. |
 | Light | **EZ-D** | Weak rapid beam; a share of the damage it deals **repairs** the shooter's most damaged part ([combat.md](combat.md#repair)). Works on NPCs too. |
@@ -60,6 +61,19 @@ Multiplier by travelled distance: an optional ramp up from close range, full up 
 - **Durability** is the weapon's own HP; see [combat.md](combat.md#damage).
 - Hangar stats: *burst DPS* is damage while the clip lasts; *sustained DPS* includes emptying the clip and waiting for the refill.
 
+## Lock-on
+
+Numbers: `lock` on the weapon in `data/weapons.json`, `lock` in `data/game.json`. Code: `src/sim/lock.ts`, `stepLock` in `HostSim.ts`.
+
+- **Missile launchers (ML)** fire only while the pilot holds a **lock**: an enemy (a pilot, or a raid NPC) near the aim point, within a few degrees (more for big targets), within the longest range of the launchers you carry. **Terrain is ignored completely**: no line-of-sight test, and the direction you lock along is the camera's (rebuilt on the host from the input's yaw and pitch), not the aim point, which lands on whatever wall is in front of the crosshair. Whoever is under the crosshair is locked, behind cover or not, and you can lob missiles over it. Holding the aim on it builds the lock; it takes the same **lock time** for every launcher (`lock.time` in `data/game.json`), not tied to the launcher. Looking away drains the lock; a different target starts only once the old one has drained.
+- A launcher also needs the target **inside its range and outside its deadzone** (`min`). The long-range launchers (Mk. II, III, IV) have one; inside it a missile isn't armed and deals **no damage** (the hangar chart shows 0 there). The range lamp on the weapon list is about the lock (dark: no target; green: it can fire; red: out of range or in the deadzone), and the marker over the target fills as the lock builds.
+- **Launchers are weak for their class and range:** their sustained and burst DPS sit at the low end of the weapons that reach as far in the same class, because the missiles aim themselves.
+- **Missiles** leave tilted up, climb (at most half way to the target), then dive on it, turning at a limited rate; a target that dies leaves them flying straight. They have **no damage falloff**: range only decides whether you may fire. The hit is a splash explosion like other rockets. Some rain down from high up (Mk. I, II, III, IV), **mod. B** flies low and flat, **mod. J** is a single heavy missile with a short range.
+- **ML Mk. IV** (heavy) is clip-fed with no overheat: missiles trickle back while you fire.
+- **IC-S Mk. IV mod. L** tags what it hits: your lock on it builds faster for a few seconds.
+- Bots don't use launchers (they don't lock on).
+- The host decides the lock and sends it in the snapshot's own state; the client uses the last one, so a launcher may start firing a snapshot later on screen than on the host.
+
 ## Fire groups
 
 Every weapon belongs to any number of the **5 fire groups**, set in the Hangar (toggle each group pill per hardpoint; a weapon can be in several, or none). In a match:
@@ -90,6 +104,7 @@ Knobs: weapon damage in `data/weapons.json`, mech HP in `data/mechs.json`.
 - **Fire groups are membership, not an on/off toggle:** a weapon can sit in several groups; one group is "active" at a time (the number keys select it, replacing the previous one) and the group button (RMB by default) fires only that group. Reworked from the original "all groups on, 1–5 toggles one off" so a loadout can hold distinct weapon sets to switch between.
 - **Ranges, projectile speeds, drop and splash were doubled** (projectile widths 2.5×) when mechs became 10–20 m tall, so a fight still spans a few mech heights to many; damage, rates and DPS are unchanged. Barrel lengths follow the mech scale.
 
+- **Lock-on read as:** one lock per pilot (not per weapon), found by aim and angle, with per-weapon times. "Fire up to rain on the enemy" = steep climb then dive (`climb`, `angle` in the data); "does not rise high" = a low `climb` and shallow `angle`. The launchers have their own lock-on family of models ([models.md](models.md#weapon-models)). "Increases lock-on speed" = a hit tag like the mark, on the shooter's lock, for NPCs too. "No falloff" (asked later) = optimal range equal to max range with a floor of 100 %; a missile's flight path may be longer than its range (`lock.flight`), so a lob can still reach a target at the edge.
 - The roster replaced an older one (Autocannon, Rocket Pod, Plasma Caster, Railgun, Missile Salvo, Flak). Saved loadouts with removed ids fall back to the first weapon of that class.
 - **Single shot** = clip of 1 with a reload after every shot. Burst fires one rocket at a time while held, then reloads the whole clip when empty or on manual reload. Its damage falls gradually beyond optimal range.
 - **Vulkan-H is a single-shot weapon like Pnch, with a very short reload** (0.03 s), and shows it. It is the dps end of the heavy class. It fires twice as fast as it once did with proportionally less damage per shot, so its dps is about the same.
@@ -98,3 +113,5 @@ Knobs: weapon damage in `data/weapons.json`, mech HP in `data/mechs.json`.
 - **Vulkans** lost damage until their sustained DPS matched their range peers (Cooker, Burst, Pnch-S); Pnch was raised and Cooker lowered slightly so same-range medium weapons sit close together. Salvo stays a short-range burst weapon.
 - Damage was raised across the board by one common factor to meet balance rule 2, instead of tuning each weapon.
 - **Impact feedback is cosmetic and client-side:** own shots use the local ray, other pilots' tracers the end point the host sends (an end within a couple of metres of max range counts as ran out, since the muzzle is drawn from the interpolated pose). Terrain and structure hits show an impact too: the point is to see whether the weapon reaches.
+- **"Lock-on through walls; launchers weaker because you don't aim; one standard lock time (3 s), not per missile; deadzone for long-range missiles, 0 damage on the chart":** the lock no longer checks line of sight. Launcher damage was cut so their sustained DPS sits at or below the lowest of the same-class weapons that reach as far (Mk. I and II near Seer-S, I mod. B and III near Pnch and Seer-M, IV near Pnch-S and Pnch-R, I mod. J below the close heavies). The deadzone was read as "the warhead isn't armed": `falloff` returns 0 inside `min`, so the chart, the loadout graph and the sim agree, as well as the launcher refusing a lock that close. Mk. II, III and IV have one; the short-range launchers don't.
+- **"Terrain should be completely ignored while locking":** besides dropping the line-of-sight test, the lock no longer uses the aim point (a terrain hit); the host rebuilds the camera ray from the input's yaw and pitch (`lockRay`, `src/sim/lock.ts`) and picks whoever is nearest its centre, as seen from the camera. The rebuilt camera ignores the pull-in the real one gets from walls behind it.

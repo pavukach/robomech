@@ -31,6 +31,10 @@ export interface MountDef {
   stow?: { offset: V3; pitch?: number; turn?: number };
   /** what this hardpoint can host beyond its class, e.g. "shield" (room beside the arm for a shield plate) */
   features?: string[];
+  /** a weapon id built into this hardpoint: it can't be changed (the Paladin's shield) */
+  fixed?: string;
+  /** shield chassis: the weapon is shut down while the ability mode is on */
+  offInMode?: boolean;
 }
 
 export interface ChassisDims {
@@ -54,26 +58,31 @@ export interface ChassisDims {
 
 /**
  * Special ability bound to Space. Only some mechs have one.
- * jump: hop up on the ground. dash: short burst of speed. roll / swap: toggle a mode (`MoveState.mode`),
- * see docs/mechs.md#abilities.
+ * jump: hop up on the ground. dash: short burst of speed. roll / swap / shield / siege / turbo: toggle a mode
+ * (`MoveState.mode`), see docs/mechs.md#abilities. For turbo the cooldown is the windup (standing still) and the
+ * mode flips when it ends.
  */
 export interface AbilityDef {
-  id: "jump" | "dash" | "roll" | "swap";
+  id: "jump" | "dash" | "roll" | "swap" | "shield" | "siege" | "turbo";
   name: string;
   cooldown: number; // seconds from activation until ready again
   velocity?: number; // jump: initial upward speed
-  speedMul?: number; // dash, roll: speed multiplier
+  speedMul?: number; // dash, roll, shield, siege, turbo: speed multiplier (in the mode)
   duration?: number; // dash: seconds
   inertia?: number; // roll: seconds to reach speed, and to coast to a stop
   turnRate?: number; // roll: how fast the rolling direction swings round to the one pressed, rad / s
-  reloadMul?: number; // roll: reload speed while a ball (weapons retracted)
+  reloadMul?: number; // roll, siege, turbo: reload speed in the mode
 }
 
-/** whether the weapon on mount `i` is out (can fire, passives work) in the given ability mode (roll: all retracted into the ball; swap: only the active set) */
+/** abilities that switch `MoveState.mode` */
+export const MODE_ABILITIES: readonly string[] = ["roll", "swap", "shield", "siege", "turbo"];
+
+/** whether the weapon on mount `i` is out (can fire, passives work) in the given ability mode (roll: all retracted into the ball; swap: only the active set; shield: the `offInMode` weapons are shut) */
 export function mountActive(c: ChassisDef, i: number, mode: number): boolean {
   const id = c.ability?.id;
   if (id === "swap") return (c.mounts[i].set ?? 0) === mode;
   if (id === "roll") return mode === 0;
+  if (id === "shield") return !(mode && c.mounts[i].offInMode);
   return true;
 }
 

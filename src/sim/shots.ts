@@ -2,6 +2,7 @@ import type { Loadout } from "../content/loadout";
 import { mountActive, type ChassisDef, type V3 } from "../content/mechs";
 import { fires } from "../content/weapons";
 import { mods } from "./passives";
+import { canFire, launchDir, type LockState } from "./lock";
 import { GAME } from "../content/data";
 import type { WeaponDef } from "../content/weapons";
 import { hashRand } from "../core/rng";
@@ -15,6 +16,9 @@ export interface Shot {
   def: WeaponDef;
   origin: V3;
   dir: V3;
+  /** lock-on missile: the locked target's key (sim/lock.ts) and the distance to it at launch */
+  target?: number;
+  dist?: number;
 }
 
 export function projId(pid: number, seq: number, mount: number, pellet: number): string {
@@ -58,10 +62,12 @@ export function stepWeapons(
   mode = 0,
   /** self-repair under way: reloads at GAME.repair.reloadMul */
   repair = false,
+  /** the pilot's lock-on: missile launchers fire only while it holds (sim/lock.ts). The host decides it; the client uses the host's last word */
+  lock: LockState | null = null,
 ): void {
   const reload = (cmd.f & F_RELOAD) !== 0;
   const yawErr = Math.abs(angleDiff(cmd.y, pose.torsoYaw));
-  const reloadSpeed = (1 + mods(c, weapons, mode).reload) * (c.ability?.id === "roll" && mode ? c.ability.reloadMul ?? 1 : 1) * (repair ? GAME.repair.reloadMul : 1);
+  const reloadSpeed = (1 + mods(c, weapons, mode).reload) * (mode ? c.ability?.reloadMul ?? 1 : 1) * (repair ? GAME.repair.reloadMul : 1);
   for (let i = 0; i < weapons.length; i++) {
     const w = weapons[i];
     if (!w) continue;
@@ -77,11 +83,17 @@ export function stepWeapons(
       w.unload();
     }
     const groups = loadout.groups[i] ?? 1;
-    const trigger = fires(w.def) && (cmd.f & groups) !== 0;
+    // a missile launcher fires only while the lock holds: held long enough, target in range and outside its deadzone
+    const trigger = fires(w.def) && (cmd.f & groups) !== 0 && canFire(w.def, lock);
     const n = w.step(dt, trigger, reload, w.hp <= 0, reloadSpeed);
     if (!n || !out) continue;
     const origin = mountMuzzle(c, i, pose);
     const fwd = dirFrom(pose.torsoYaw, pose.pitch);
+    if (w.def.lock && lock) {
+      // missiles leave tilted up and find the target on their own
+      for (let s = 0; s < n; s++) out.push({ mount: i, pellet: s * 16, def: w.def, origin, dir: launchDir(fwd, w.def.lock), target: lock.key, dist: lock.dist });
+      continue;
+    }
     const to: V3 = [cmd.a[0] - origin[0], cmd.a[1] - origin[1], cmd.a[2] - origin[2]];
     const base = weaponAim(fwd, to, yawErr);
     for (let s = 0; s < n; s++) {

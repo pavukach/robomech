@@ -13,8 +13,9 @@ export type MountClass = "light" | "medium" | "heavy";
 export type ReloadKind = "full" | "partial";
 
 export type WeaponModel =
-  | "smg" | "laser" | "seer" | "revolver" | "pod" | "salvo" | "plasma" | "cannon" | "twin" | "rail" | "gatling"
-  | "shield" | "dome" | "cryo" | "lock" | "plate" | "module";
+  | "smg" | "laser" | "laserMx" | "laserHx" | "laserHy" | "leech" | "seer" | "seerM" | "revolver" | "pod" | "salvo"
+  | "plasma" | "cannon" | "twin" | "longCannon" | "gatling" | "gatlingH" | "shield" | "dome" | "cryo" | "cryoL" | "lock"
+  | "plate" | "servo" | "fcs" | "loader" | "regen" | "ml1" | "ml2" | "ml3" | "ml1b" | "ml4" | "ml1j";
 
 /**
  * hitscan / projectile: shoot. shield: no fire, a plate that covers an arm's side and soaks hits with its durability.
@@ -32,6 +33,19 @@ export interface Passive {
   regen?: number; // share of a part's max HP per second, to the most damaged part (paused after a hit)
 }
 
+/**
+ * Lock-on missile (docs/weapons.md#lock-on). The weapon fires only while the pilot's lock has been held the lock time
+ * (`lock.time` in data/game.json, the same for every launcher) on a target between `min` (the deadzone) and the weapon's
+ * `range`; inside the deadzone its missiles deal no damage either. The missile climbs `climb` m (at most half way to the
+ * target) at `angle` degrees, then dives onto the target, turning at most `turn` rad/s.
+ */
+export interface LockDef {
+  min?: number;
+  climb: number;
+  angle: number;
+  turn: number;
+}
+
 export interface WeaponDef {
   id: string;
   name: string;
@@ -46,6 +60,10 @@ export interface WeaponDef {
   /** a hit marks the target: this mech's damage to it is multiplied for `time` seconds */
   mark?: { time: number; mul: number };
   passive?: Passive;
+  /** a lock-on missile launcher: fires only when locked and in range */
+  lock?: LockDef;
+  /** a hit tags the target for `time` seconds: this pilot's lock on it builds `mul` times faster */
+  lockBoost?: { time: number; mul: number };
   /** this share of the damage it deals comes back as repair to the shooter's most damaged part */
   leech?: number;
   damage: number; // per pellet / projectile, at full strength
@@ -107,6 +125,8 @@ export function weaponsForClass(cls: MountClass): WeaponDef[] {
 
 /** damage multiplier at a given travel distance: near-range ramp, full, then linear falloff to minMul */
 export function falloff(w: WeaponDef, dist: number): number {
+  // a missile is not armed inside its launcher's deadzone
+  if (w.lock?.min && dist < w.lock.min) return 0;
   const floor = w.minMul ?? MIN_FALLOFF;
   if (dist >= w.range) return floor;
   if (dist > w.optimal) return 1 - ((dist - w.optimal) / (w.range - w.optimal)) * (1 - floor);

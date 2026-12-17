@@ -24,6 +24,9 @@ const ICONS: Record<string, string> = {
   roll: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16"/>',
   swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>',
   repair: '<path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>',
+  shield: '<path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/>',
+  siege: '<path d="M4 20h16M6 20v-6h12v6M9 14V8h6v6M12 8V3"/>',
+  turbo: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
 };
 const icon = (name: string) => {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");

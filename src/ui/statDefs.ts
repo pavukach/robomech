@@ -14,6 +14,8 @@ export const WEAPON_STATS: StatDef[] = [
   { key: "reload", label: "Reload s", max: maxOf(refillTime), better: "low", fmt: (v) => v.toFixed(1) },
   { key: "optimal", label: "Optimal m", max: maxOf((w) => w.optimal), better: "high" },
   { key: "range", label: "Max m", max: maxOf((w) => w.range), better: "high" },
+  { key: "deadzone", label: "Dead zone m", max: maxOf((w) => w.lock?.min ?? 0), better: "low" },
+  { key: "velocity", label: "Speed m/s", max: maxOf((w) => (w.kind === "projectile" ? w.projectileSpeed ?? 0 : 0)), better: "high" },
   { key: "splash", label: "Splash m", max: maxOf((w) => w.splash ?? 0), better: "high" },
   // the rows below only exist on the weapons that have them; the carousel hides the rest
   { key: "shield", label: "Shield pts", max: maxOf((w) => (w.kind === "barrier" ? w.clip : 0)), better: "high" },
@@ -48,10 +50,11 @@ function effectFacts(w: WeaponDef): [string, string][] {
   const f: [string, string][] = [];
   if (w.slow) f.push(["Slow", `-${n0((1 - GAME.slowMul) * 100)}% speed for ${w.slow} s per hit`]);
   if (w.mark) f.push(["Mark", `+${n0((w.mark.mul - 1) * 100)}% of your damage to it for ${w.mark.time} s`]);
-  if (w.leech) f.push(["Leech", `${n0(w.leech * 100)}% of damage dealt repairs your most damaged part`]);
+  if (w.lockBoost) f.push(["Lock speed", `a hit makes your lock on it ${w.lockBoost.mul}× faster for ${w.lockBoost.time} s`]);
+  if (w.leech) f.push(["Leech", `${n0(w.leech * 100)}% of damage dealt repairs you`]);
   if (w.splash) f.push(["Splash", `${w.splash} m, fading with distance`]);
-  if (w.kind === "shield") f.push(["Cover", "plate over the arm's side, takes hits first"]);
-  if (w.kind === "barrier") f.push(["Barrier", `soaks ${w.clip} damage, then ${w.reloadTime} s down`]);
+  if (w.kind === "shield") f.push(["Shield", `a wall along the mech's side; hits from that side land on it until its ${w.hp} durability runs out`]);
+  if (w.kind === "barrier") f.push(["Barrier", `a bubble round the mech that soaks ${w.clip} damage before anything else; empty: ${w.reloadTime} s down`]);
   const p = w.passive;
   if (p?.armour) f.push(["Armour", `-${n0(p.armour * 100)}% damage to weapons and legs, -${n0(p.armour * GAME.armourTorso * 100)}% to torso`]);
   if (p?.damage) f.push(["Damage", `+${n0(p.damage * 100)}% on every weapon`]);
@@ -77,6 +80,8 @@ export function weaponItem(w: WeaponDef): CarouselItem<string> {
       reload: shoots || w.kind === "barrier" ? refillTime(w) : null,
       optimal: shoots ? w.optimal : null,
       range: shoots ? w.range : null,
+      deadzone: w.lock?.min ?? null,
+      velocity: w.kind === "projectile" ? w.projectileSpeed ?? null : null,
       splash: shoots && w.splash ? w.splash : null,
       shield: w.kind === "barrier" ? w.clip : null,
       slow: w.slow ?? null,
@@ -95,7 +100,8 @@ export function weaponItem(w: WeaponDef): CarouselItem<string> {
         ? ([
             ["Reload", reloadFact(w)],
             ["Falloff", falloffFact(w)],
-            ["Delivery", w.kind === "hitscan" ? "Instant" : `Projectile ${w.projectileSpeed} m/s`],
+            ["Delivery", w.kind === "hitscan" ? "Instant" : w.lock ? "Homing missile" : "Projectile"],
+            ...(w.lock ? [["Lock-on", `fires after a ${GAME.lock.time} s lock, terrain is ignored${w.lock.min ? `; no damage inside the dead zone` : ""}`]] : []),
           ] as [string, string][])
         : ([
             ["Type", w.kind === "shield" ? "Shield" : w.kind === "barrier" ? "Barrier" : "Passive"],

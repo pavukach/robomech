@@ -4,6 +4,7 @@ import { GAME } from "../content/data";
 import { h } from "../core/dom";
 import { fires, weaponOrNull } from "../content/weapons";
 import { WState, type WeaponState } from "../sim/weaponState";
+import { NO_LOCK, type LockState } from "../sim/lock";
 import { level } from "./Tag";
 
 export interface ScoreRow {
@@ -45,12 +46,16 @@ export class Hud {
   private hitEl = h("div", { class: "hud-hit" });
   private rangeEl = h("div", { class: "hud-range" });
   private vignette = h("div", { class: "hud-vignette" });
+  /** lock-on marker over the target (docs/weapons.md#lock-on) */
+  private lockFill = h("i");
+  private lockText = h("span");
+  private lockEl = h("div", { class: "hud-lock" }, this.lockFill, this.lockText);
   private boardEl = h("div", { class: "hud-board hidden" });
   private overlayEl = h("div", { class: "hud-overlay hidden" });
   tagsEl = h("div", { class: "hud-tags" });
   /** damage numbers on the targets (src/game/Tag.ts), above the tags */
   numsEl = h("div", { class: "hud-tags" });
-  private weaponRows: { group: number; row: HTMLElement; pips: HTMLElement[]; bar: HTMLElement; ammo: HTMLElement; state: HTMLElement; dur: HTMLElement; stowed: boolean; passive: boolean }[] = [];
+  private weaponRows: { group: number; row: HTMLElement; pips: HTMLElement[]; bar: HTMLElement; ammo: HTMLElement; state: HTMLElement; dur: HTMLElement; stowed: boolean; passive: boolean; locks: boolean }[] = [];
   private msgTimer = 0;
   private hitTimer = 0;
   private lastLeg = NaN;
@@ -62,6 +67,7 @@ export class Hud {
       { class: "hud" },
       this.tagsEl,
       this.numsEl,
+      this.lockEl,
       this.vignette,
       this.reticle,
       this.dot,
@@ -139,7 +145,7 @@ export class Hud {
         h("div", { class: "bar" }, bar),
       );
       this.weaponsEl.append(row);
-      this.weaponRows.push({ group: loadout.groups[i], row, pips, bar, ammo, state, dur, stowed: false, passive: !!weaponOrNull(loadout.weapons[i]) && !fires(weaponOrNull(loadout.weapons[i])!) });
+      this.weaponRows.push({ group: loadout.groups[i], row, pips, bar, ammo, state, dur, stowed: false, passive: !!weaponOrNull(loadout.weapons[i]) && !fires(weaponOrNull(loadout.weapons[i])!), locks: !!weaponOrNull(loadout.weapons[i])?.lock });
     });
   }
 
@@ -151,9 +157,21 @@ export class Hud {
     }
   }
 
-  effects(list: string[]) {
-    const t = list.join(" ");
-    if (this.fxEl.textContent !== t) this.fxEl.textContent = t;
+  /** the status strip: a word each, and for ones with a `fill` (0..1: charging, repairing) a bar under the word */
+  effects(list: (string | { text: string; fill: number; cls?: string })[]) {
+    const items = list.map((e) => (typeof e === "string" ? { text: e, fill: -1, cls: "" } : { cls: "", ...e }));
+    while (this.fxEl.children.length > items.length) this.fxEl.lastElementChild!.remove();
+    while (this.fxEl.children.length < items.length) this.fxEl.append(h("div", { class: "fx" }, h("span"), h("i", { class: "fx-bar" }, h("b"))));
+    items.forEach((it, i) => {
+      const el = this.fxEl.children[i] as HTMLElement;
+      const label = el.children[0] as HTMLElement;
+      const bar = el.children[1] as HTMLElement;
+      if (label.textContent !== it.text) label.textContent = it.text;
+      const cls = `fx ${it.cls}`.trim();
+      if (el.className !== cls) el.className = cls;
+      bar.style.display = it.fill < 0 ? "none" : "";
+      if (it.fill >= 0) (bar.firstElementChild as HTMLElement).style.width = `${Math.round(Math.max(0, Math.min(1, it.fill)) * 100)}%`;
+    });
   }
 
   /** roll / swap: which weapons are out for the current ability mode; the others are dimmed on the list and the diagram */
@@ -167,7 +185,8 @@ export class Hud {
   }
 
   /** dist = range-finder distance, used to flag weapons out of effective range */
-  updateWeapons(weapons: (WeaponState | null)[], dist: number | null) {
+  /** `lock`: the pilot's lock-on; a missile launcher's lamp is about the locked target (in range and outside its deadzone), not the range-finder */
+  updateWeapons(weapons: (WeaponState | null)[], dist: number | null, lock: LockState | null = null) {
     weapons.forEach((w, i) => {
       const r = this.weaponRows[i];
       if (!r) return;
@@ -190,12 +209,33 @@ export class Hud {
       else if (w.state === WState.Reloading) [s, cls] = ["Reload", "reloading"];
       else if (w.state === WState.Overheated) [s, cls] = ["Overheat", "overheat"];
       else if (w.state === WState.Destroyed) [s, cls] = ["Offline", "destroyed"];
+      const lk = w.def.lock;
+      const target = !!lk && !!lock && lock.key !== NO_LOCK;
+      // a launcher with nothing to say about its reload says how the lock stands
+      if (lk && !s && target) s = lock!.t >= GAME.lock.time ? "Locked" : `Lock ${Math.floor((lock!.t / GAME.lock.time) * 100)}%`;
       if (r.state.textContent !== s) r.state.textContent = s;
       if (r.row.dataset.state !== cls) r.row.dataset.state = cls;
-      // the range lamp: full damage / falling off / out of range. It never stops a weapon firing.
-      const zone = dist === null || r.passive ? "" : dist > w.def.range ? "out" : dist > w.def.optimal ? "falloff" : "ok";
+      // the range lamp: full damage / falling off / out of range. For a missile launcher: can it fire at the lock (no target: dark).
+      // It never stops a weapon firing, except that a launcher needs its lock.
+      const zone = lk
+        ? !target ? "" : lock!.dist > w.def.range || lock!.dist < (lk.min ?? 0) ? "out" : "ok"
+        : dist === null || r.passive ? "" : dist > w.def.range ? "out" : dist > w.def.optimal ? "falloff" : "ok";
       if (r.row.dataset.zone !== zone) r.row.dataset.zone = zone;
     });
+  }
+
+  /** the lock-on marker at screen (x, y); `built` 0..1 is how far the lock is, `text` its label. Hidden with `null`. */
+  lockAt(pos: [number, number] | null, built = 0, text = "") {
+    if (!pos) {
+      if (this.lockEl.style.display) this.lockEl.style.display = "";
+      return;
+    }
+    this.lockEl.style.display = "block";
+    this.lockEl.style.transform = `translate(${pos[0].toFixed(1)}px,${pos[1].toFixed(1)}px)`;
+    const f = Math.max(0, Math.min(1, built));
+    this.lockFill.style.height = `${Math.round(f * 100)}%`;
+    this.lockEl.classList.toggle("locked", f >= 1);
+    if (this.lockText.textContent !== text) this.lockText.textContent = text;
   }
 
   /** fill the diagram squares from torso/legs HP and every weapon's durability */

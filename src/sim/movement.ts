@@ -1,6 +1,6 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { GAME } from "../content/data";
-import type { ChassisDef } from "../content/mechs";
+import { HP_PARTS, MODE_ABILITIES, type ChassisDef, type HpPart } from "../content/mechs";
 import { mechCapsule, Q_MOVE, terrainColliders } from "./physics";
 import { angleDiff, approachAngle, wrapAngle } from "./kinematics";
 
@@ -13,14 +13,14 @@ export interface MoveState {
   torsoYaw: number;
   vy: number;
   grounded: boolean;
-  /** seconds until the ability (jump, dash, roll, swap) is available again */
+  /** seconds until the ability is available again (turbo: the switch under way) */
   jumpCd: number;
   /** seconds of slow left (IC-S): speed is multiplied by GAME.slowMul */
   slow: number;
   /** self-repair: seconds since the key went down (0 = off). Charging up to GAME.repair.charge while the key is held
-   *  (let go: back to 0), then it repairs on its own until charge + time. The host sets it to 0 on a hit. */
+   *  (let go: back to 0), then it repairs on its own until everything is full (at most charge + time). The host sets it to 0 on a hit. */
   rep: number;
-  /** ability mode: 1 = rolled up (roll) or second weapon set active (swap) */
+  /** ability mode: 1 = rolled up (roll), second weapon set (swap), shield forward, sieged, turbo on */
   mode: number;
   /** ability key was down on the previous input, for the toggles that act on a press */
   abHeld: boolean;
@@ -34,7 +34,10 @@ export interface MoveInput {
   mz: number;
   y: number; // camera yaw
   jump: boolean;
+  /** the repair key is held */
   repair: boolean;
+  /** something is damaged (`needsRepair`): without it a repair neither charges nor goes on */
+  damaged: boolean;
 }
 
 export interface Mover {
@@ -45,10 +48,31 @@ export interface Mover {
 
 const GRAVITY = GAME.gravity;
 
-/** self-repair progress (docs/combat.md#repair): charging while held, then repairing on its own until done */
-export function stepRepair(st: MoveState, held: boolean, dt: number): void {
+/** a part with durability: a weapon's state fits */
+interface Durable {
+  hp: number;
+  def: { hp: number };
+}
+
+/** whether anything (torso, legs, any weapon) is below its max HP, so a repair has something to do */
+export function needsRepair(c: ChassisDef, hp: Record<HpPart, number>, weapons: (Durable | null)[]): boolean {
+  return HP_PARTS.some((k) => hp[k] < c.hp[k]) || weapons.some((w) => !!w && w.hp < w.def.hp);
+}
+
+/** how repaired everything is, 0..1: every part's share of its max, averaged (the weapons count as much as the torso) */
+export function healthShare(c: ChassisDef, hp: Record<HpPart, number>, weapons: (Durable | null)[]): number {
+  const shares = [...HP_PARTS.map((k) => hp[k] / c.hp[k]), ...weapons.flatMap((w) => (w ? [w.hp / w.def.hp] : []))];
+  return shares.reduce((s, v) => s + v, 0) / shares.length;
+}
+
+/**
+ * self-repair progress (docs/combat.md#repair): charging while held, then repairing on its own until everything is full.
+ * Nothing damaged: no charge, and a repair under way ends.
+ */
+export function stepRepair(st: MoveState, held: boolean, damaged: boolean, dt: number): void {
   const { charge, time } = GAME.repair;
-  if (st.rep < charge) st.rep = held ? st.rep + dt : 0;
+  if (!damaged) st.rep = 0;
+  else if (st.rep < charge) st.rep = held ? st.rep + dt : 0;
   else st.rep += dt;
   if (st.rep >= charge + time) st.rep = 0;
 }
@@ -70,9 +94,9 @@ export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: bo
   const c = m.chassis;
   const turnK = 1 + (mods?.turn ?? 0);
   // passive speed bonus, the slow from IC-S hits, and self-repair
-  const topSpeed = c.speed * (1 + (mods?.speed ?? 0)) * (st.slow > 0 ? GAME.slowMul : 1) * (st.rep > 0 ? GAME.repair.speedMul : 1);
+  let topSpeed = c.speed * (1 + (mods?.speed ?? 0)) * (st.slow > 0 ? GAME.slowMul : 1) * (st.rep > 0 ? GAME.repair.speedMul : 1);
   st.slow = Math.max(0, st.slow - dt);
-  stepRepair(st, inp.repair, dt);
+  stepRepair(st, inp.repair, inp.damaged, dt);
   st.torsoYaw = approachAngle(st.torsoYaw, wrapAngle(inp.y), c.torsoTurnRate * turnK * dt);
   let mx = Math.max(-1, Math.min(1, inp.mx));
   let mz = Math.max(-1, Math.min(1, inp.mz));
@@ -80,14 +104,20 @@ export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: bo
 
   // abilities: roll and swap toggle on a press, dash fires on press, jump is handled below with gravity
   const ab = c.ability;
-  st.jumpCd = Math.max(0, st.jumpCd - dt);
+  const cd = st.jumpCd;
+  st.jumpCd = Math.max(0, cd - dt);
+  // turbo: standing still while the cooldown runs; the mode flips when it ends
+  if (ab?.id === "turbo" && cd > 0 && st.jumpCd <= 0) st.mode = st.mode ? 0 : 1;
   const press = inp.jump && !st.abHeld;
   st.abHeld = inp.jump;
-  if (press && st.jumpCd <= 0 && (ab?.id === "roll" || ab?.id === "swap")) {
-    st.mode = st.mode ? 0 : 1;
+  if (press && st.jumpCd <= 0 && ab && MODE_ABILITIES.includes(ab.id)) {
+    if (ab.id !== "turbo") st.mode = st.mode ? 0 : 1;
     st.jumpCd = ab.cooldown;
   }
   const rolling = ab?.id === "roll" && st.mode === 1;
+  // guard (slower), siege (rooted), turbo (faster; rooted while switching)
+  if (ab?.id === "turbo" && st.jumpCd > 0) topSpeed = 0;
+  else if (st.mode && (ab?.id === "shield" || ab?.id === "siege" || ab?.id === "turbo")) topSpeed *= ab.speedMul ?? 1;
 
   let vx = 0;
   let vz = 0;

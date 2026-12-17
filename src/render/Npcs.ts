@@ -269,6 +269,12 @@ export class NpcRender {
     }
   }
 
+  /** where an NPC is drawn (its middle), for missiles and the lock marker; null when it is not there */
+  posOf(id: number): [number, number, number] | null {
+    const v = this.views.get(id);
+    return v ? [v.root.position.x, v.root.position.y + v.def.half[1], v.root.position.z] : null;
+  }
+
   /** the gun of an NPC (with its overrides), for drawing its shots */
   gunOf(id: number): WeaponDef | null {
     return this.views.get(id)?.def.def ?? null;

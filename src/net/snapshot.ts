@@ -2,11 +2,12 @@
  *
  *   u32 k | u8 dk (baseline = tick k - dk, 0: none, a full snapshot) | vi a - base.a | vi time - base.time
  *   table*3 (mechs, NPCs, pickups):  vu nRemoved | u16 id* | vu nChanged | (u16 id | u8 group mask | group fields)*
- *   me:      u8 present | u16 field mask | changed fields (f64 x,y,z,ly,ty,vy,jc,sl,rp,rx,rz; u8 g) | u8 nWeapons | u16 changed mask | weapon*
+ *   me:      u8 present | u16 field mask | changed fields (f64 x,y,z,ly,ty,vy,jc,sl,rp,rx,rz,lk,lp,ld; u8 g) | u8 nWeapons | u16 changed mask | weapon*
  *   weapon:  u8 present | u16 ammo | u8 state | u16 timer | i16 cooldown | u16 sinceFire | u16 refillAcc (ms) | u16 hp | u8 armed
  *   fx:      vu n | entry*
  *     "h": u8 0 | u16 mech | u8 mount | i16 end x,y,z (2.5 cm)
  *     "p": u8 1 | u16 mech | u8 mount | vu seq | i16 origin x,y,z | u8 n | (u8 pellet | i16 dir x,y,z (/32767))*n   (one shot's pellets)
+ *     "p" missile: u8 3 | the same, then vi target key | i16 climb height (x10) after the origin, before n
  *     "n": u8 2 | u8 weapon index | u16 npc | i16 origin x,y,z | i16 dir x,y,z
  *
  * The tables are described by the schemas below: a column has a kind (its wire form and quantization), and columns
@@ -216,7 +217,7 @@ const WK: Kind[] = ["u16", "u8", "u16", "i16", "u16", "u16", "u16", "u8"];
 const WS = [1, 1, 1000, 1000, 1000, 1000, 1, 1];
 /** time since firing is only ever compared with a refill delay, so it stops mattering past the longest one */
 const SINCE_CAP = Math.ceil(Math.max(1, ...WEAPONS.map((x) => x.refillDelay ?? 1))) + 1;
-const ME_FIELDS = 12; // x y z ly ty vy jc sl rp rx rz (f64), g (u8)
+const ME_FIELDS = 15; // x y z ly ty vy jc sl rp rx rz lk lp ld (f64), g (u8)
 const ME_ALL = (1 << ME_FIELDS) - 1;
 
 /** the recipient's own state, quantized where it is (the weapons' timers) and exact where it must be */
@@ -227,14 +228,14 @@ interface MeQ {
 
 function meQ(me: NonNullable<Snapshot["me"]>): MeQ {
   return {
-    f: [me.x, me.y, me.z, me.ly, me.ty, me.vy, me.jc, me.sl, me.rp, me.rx, me.rz, me.g],
+    f: [me.x, me.y, me.z, me.ly, me.ty, me.vy, me.jc, me.sl, me.rp, me.rx, me.rz, me.lk, me.lp, me.ld, me.g],
     w: me.w.map((ws) => (ws.length ? WK.map((k, i) => quant(k, (i === 4 ? Math.min(ws[i], SINCE_CAP) : (ws[i] ?? (i === 7 ? 1 : 0))) * WS[i])) : null)),
   };
 }
 
 function meOut(q: MeQ): NonNullable<Snapshot["me"]> {
-  const [x, y, z, ly, ty, vy, jc, sl, rp, rx, rz, g] = q.f;
-  return { x, y, z, ly, ty, vy, g, jc, sl, rp, rx, rz, w: q.w.map((ws) => (ws ? ws.map((v, i) => v / WS[i]) : [])) };
+  const [x, y, z, ly, ty, vy, jc, sl, rp, rx, rz, lk, lp, ld, g] = q.f;
+  return { x, y, z, ly, ty, vy, g, jc, sl, rp, rx, rz, lk, lp, ld, w: q.w.map((ws) => (ws ? ws.map((v, i) => v / WS[i]) : [])) };
 }
 
 function sameWeapon(a: number[] | null | undefined, b: number[] | null | undefined): boolean {
@@ -318,11 +319,16 @@ function writeFx(w: Writer, fx: Fx[]) {
       w.u8(f[2]);
       for (let i = 3; i < 6; i++) w.i16(f[i] * POS);
     } else {
-      w.u8(1);
+      const missile = f.length > 11;
+      w.u8(missile ? 3 : 1);
       w.u16(f[1]);
       w.u8(f[2]);
       w.vu(f[3]);
       for (let i = 5; i < 8; i++) w.i16(f[i] * POS);
+      if (missile) {
+        w.vi(f[11]);
+        w.i16(f[12] * 10);
+      }
       w.u8(end - runs[r]);
       for (let k = runs[r]; k < end; k++) {
         const p = fx[k] as unknown as number[];
@@ -344,7 +350,13 @@ function readFx(r: Reader): Fx[] {
       const mount = r.u8();
       const seq = r.vu();
       const [ox, oy, oz] = [r.i16() / POS, r.i16() / POS, r.i16() / POS];
-      for (let c = r.u8(); c > 0; c--) out.push(["p", mech, mount, seq, r.u8(), ox, oy, oz, r.i16() / DIR, r.i16() / DIR, r.i16() / DIR]);
+      const tk = kind === 3 ? r.vi() : 0;
+      const climb = kind === 3 ? r.i16() / 10 : 0;
+      for (let c = r.u8(); c > 0; c--) {
+        const pellet = r.u8();
+        const d: [number, number, number] = [r.i16() / DIR, r.i16() / DIR, r.i16() / DIR];
+        out.push(kind === 3 ? ["p", mech, mount, seq, pellet, ox, oy, oz, ...d, tk, climb] : ["p", mech, mount, seq, pellet, ox, oy, oz, ...d]);
+      }
     }
   }
   return out;

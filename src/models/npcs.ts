@@ -7,6 +7,10 @@ import { Parts, type V3 } from "./kit";
 /** a hull of this NPC's model, facing +Z; the origin is on the ground (hover and fly hulls: under them), centred */
 export function npcHull(p: Parts, n: NpcDef): void {
   switch (n.model) {
+    case "scout":
+      return scoutHull(p, n);
+    case "siege":
+      return siegeHull(p, n);
     case "sniper":
       return sniperHull(p, n);
     case "hover":
@@ -47,14 +51,80 @@ function tankHull(p: Parts, n: NpcDef): void {
   ring(p, n);
 }
 
-/** a tank destroyer: the tracked hull with a stabilizer leg at each rear corner, set down to fire */
+/** an armoured car: six wheels under fenders, a sloped wedge body with a vision slit */
+function scoutHull(p: Parts, n: NpcDef): void {
+  const [hx, hy, hz] = n.half;
+  for (const s of [1, -1]) {
+    for (const z of [-0.62, 0, 0.62]) {
+      p.rod("dark", hy * 0.48, [s * hx * 0.68, hy * 0.48, z * hz], [s * hx * 1.0, hy * 0.48, z * hz], { sides: 8 });
+      p.rod("metal", hy * 0.2, [s * hx * 1.0, hy * 0.48, z * hz], [s * hx * 1.03, hy * 0.48, z * hz], { sides: 6 });
+    }
+    p.block("dark", [hx * 0.36, hy * 0.12, hz * 1.9], { at: [s * hx * 0.84, hy * 1.02, 0], bevel: hy * 0.04 });
+  }
+  const r = hy * 0.8;
+  const pts: V3[] = [];
+  for (const x of [-1, 1]) {
+    pts.push([x * hx * 0.68, r, -hz * 0.98], [x * hx * 0.68, r, hz], [x * hx * 0.68, hy * 1.25, hz * 0.98]);
+    pts.push([x * hx * 0.6, hy * 2, hz * 0.4], [x * hx * 0.6, hy * 2, -hz * 0.75], [x * hx * 0.66, hy * 1.6, -hz]);
+  }
+  p.hull("body", pts);
+  p.block("accent", [hx * 1.38, hy * 0.08, hz * 0.4], { at: [0, hy * 1.65, hz * 0.52], taper: [0.95, 0.6] });
+  p.block("glass", [hx * 0.8, hy * 0.1, hx * 0.1], { at: [0, hy * 1.55, hz * 0.78], rot: [-0.6, 0, 0] });
+  ring(p, n, 0.38);
+}
+
+/**
+ * a heavy siege tank: two track units a side under armour skirts, a stepped hull with a dozer blade in front and two
+ * exhaust stacks on the engine deck behind the turret
+ */
+function siegeHull(p: Parts, n: NpcDef): void {
+  const [hx, hy, hz] = n.half;
+  for (const s of [1, -1]) {
+    for (const x of [0.58, 0.86]) p.block("dark", [hx * 0.26, hy * 0.9, hz * 2], { at: [s * hx * x, hy * 0.45, 0], taper: [0.95, 0.9], bevel: hy * 0.15 });
+    for (let i = 0; i < 4; i++) {
+      const z = (i - 1.5) * hz * 0.48;
+      p.block("body", [hx * 0.06, hy * 0.6, hz * 0.44], { at: [s * hx * 0.99, hy * 0.75, z], bevel: hy * 0.03 });
+    }
+  }
+  p.block("dark", [hx * 1.3, hy * 0.5, hz * 1.85], { at: [0, hy * 0.95, 0] });
+  const hull = { at: [0, hy * 1.5, -hz * 0.05] as V3, taper: [0.9, 0.85] as [number, number], bevel: hy * 0.08 };
+  p.block("body", [hx * 1.9, hy * 0.6, hz * 1.75], hull);
+  p.band("accent", [hx * 1.9, hy * 0.6, hz * 1.75], hull, 0.1, 0.3, hx * 0.01);
+  p.block("body", [hx * 1.4, hy * 0.2, hz * 1.4], { at: [0, hy * 1.9, -hz * 0.1], taper: [0.92, 0.9], bevel: hy * 0.05 });
+  // dozer blade
+  p.block("dark", [hx * 1.8, hy * 0.7, hz * 0.08], { at: [0, hy * 0.55, hz * 1.0], rot: [0.35, 0, 0], bevel: hy * 0.04 });
+  for (const s of [1, -1]) p.rod("metal", hx * 0.04, [s * hx * 0.5, hy * 0.8, hz * 0.8], [s * hx * 0.5, hy * 0.6, hz * 0.98], { sides: 4 });
+  // exhaust stacks
+  for (const s of [1, -1]) {
+    p.rod("dark", hx * 0.07, [s * hx * 0.55, hy * 1.8, -hz * 0.8], [s * hx * 0.55, hy * 2.6, -hz * 0.8], { sides: 6 });
+    p.rod("metal", hx * 0.08, [s * hx * 0.55, hy * 2.6, -hz * 0.8], [s * hx * 0.55, hy * 2.7, -hz * 0.8], { sides: 6 });
+  }
+  ring(p, n, 0.5);
+}
+
+/**
+ * a tank destroyer: a long low wedge on fully skirted tracks, the turret set back, and a stabilizer leg at each rear
+ * corner, set down to fire
+ */
 function sniperHull(p: Parts, n: NpcDef): void {
   const [hx, hy, hz] = n.half;
-  tankHull(p, n);
   for (const s of [1, -1]) {
-    p.rod("dark", hx * 0.05, [s * hx * 0.75, hy * 1.4, -hz * 0.85], [s * hx * 1.25, hy * 0.05, -hz * 1.25], { sides: 4 });
+    p.block("dark", [hx * 0.4, hy * 0.9, hz * 1.9], { at: [s * hx * 0.78, hy * 0.45, 0], taper: [0.92, 0.9], bevel: hy * 0.18 });
+    p.panel("body", [[s * hx, hy * 0.35, -hz * 0.95], [s * hx, hy * 0.35, hz * 0.9], [s * hx * 0.92, hy * 1.2, hz * 0.95], [s * hx * 0.92, hy * 1.2, -hz * 0.95]], hx * 0.05);
+  }
+  const pts: V3[] = [];
+  for (const x of [-1, 1]) {
+    pts.push([x * hx * 0.92, hy * 0.9, hz], [x * hx * 0.92, hy * 0.9, -hz], [x * hx * 0.92, hy * 1.3, hz * 0.98]);
+    pts.push([x * hx * 0.72, hy * 2, -hz * 0.05], [x * hx * 0.72, hy * 2, -hz * 0.95], [x * hx * 0.8, hy * 1.75, -hz]);
+  }
+  p.hull("body", pts);
+  p.block("accent", [hx * 1.5, hy * 0.06, hz * 0.3], { at: [0, hy * 1.6, hz * 0.45], rot: [0.3, 0, 0] });
+  for (const s of [1, -1]) {
+    p.rod("dark", hx * 0.06, [s * hx * 0.75, hy * 1.4, -hz * 0.85], [s * hx * 1.25, hy * 0.05, -hz * 1.25], { sides: 4 });
+    p.rod("metal", hx * 0.04, [s * hx * 0.95, hy * 0.9, -hz * 1.0], [s * hx * 1.15, hy * 0.35, -hz * 1.17], { sides: 4 });
     p.block("metal", [hx * 0.22, hy * 0.1, hx * 0.22], { at: [s * hx * 1.25, hy * 0.05, -hz * 1.25] });
   }
+  ring(p, n, 0.4);
 }
 
 /** a hover hull: a flat skirt with a thruster glowing at each corner, the body riding on a core */
@@ -149,6 +219,12 @@ export function npcTurret(p: Parts, n: NpcDef): void {
   const x = rig.gunHalf * 2.2;
   for (const s of [1, -1]) p.block("dark", [rig.gunHalf * 0.8, top - bot, hz * 0.22], { at: [s * x, (top + bot) / 2, rig.trunnion[2]], bevel: rig.gunHalf * 0.15 });
   p.rod("metal", rig.gunHalf * 0.3, [-x, rig.trunnion[1], rig.trunnion[2]], [x, rig.trunnion[1], rig.trunnion[2]], { sides: 6 });
+  if (n.model === "siege") {
+    // a rear bustle and spaced armour on the turret cheeks
+    p.block("body", [half[0] * 1.5, half[1] * 1.6, half[2] * 0.7], { at: [0, at[1] + half[1] * 0.1, at[2] - half[2] * 1.25], taper: [0.9, 0.8], bevel: half[1] * 0.2 });
+    for (const s of [1, -1]) p.block("dark", [hx * 0.05, half[1] * 1.6, half[2] * 1.4], { at: [s * half[0] * 1.08, at[1], at[2] + half[2] * 0.1], bevel: hx * 0.01 });
+  }
+  if (n.model === "scout") p.block("dark", [half[0] * 1.2, half[1] * 0.5, half[2] * 0.5], { at: [0, at[1] + half[1] * 0.1, at[2] - half[2] * 1.1], bevel: half[1] * 0.1 });
 }
 
 /**
@@ -165,6 +241,11 @@ export function npcGun(p: Parts, n: NpcDef): void {
   p.rod("metal", g * 0.62, [0, 0, len * 0.1], [0, 0, len - g * 0.8], { sides: 6 });
   // a long gun gets a fume extractor
   if (n.model === "sniper") p.rod("body", g * 0.9, [0, 0, len * 0.3], [0, 0, len * 0.55], { sides: 6 });
+  if (n.model === "siege") {
+    // a slotted muzzle brake
+    for (const z of [len - g * 2.6, len - g * 0.9]) p.block("dark", [g * 2.4, g * 1.6, g * 1.0], { at: [0, 0, z], bevel: g * 0.15 });
+    return;
+  }
   p.rod("dark", g * 0.9, [0, 0, len - g * 2], [0, 0, len], { sides: 6 });
 }
 
@@ -188,6 +269,11 @@ export function haulerModel(p: Parts, n: NpcDef): void {
       p.block("accent", [hx * 0.08, hy * 0.24, hz * 0.5], { at: [s * hx * 0.82, hy * 1.45, -hz * 0.5] });
     }
     p.rod("accent", hx * 0.1, [0, hy * 2.0, -hz * 0.5], [0, hy * 2.4, -hz * 0.5], { sides: 6 });
+    // a repair crane on the box: a post, a boom reaching back, a hanging hook
+    p.rod("dark", hx * 0.1, [-hx * 0.5, hy * 2.0, -hz * 0.15], [-hx * 0.5, hy * 2.5, -hz * 0.15], { sides: 6 });
+    p.rod("metal", hx * 0.07, [-hx * 0.5, hy * 2.45, -hz * 0.15], [-hx * 0.5, hy * 2.75, -hz * 1.0], { sides: 4 });
+    p.rod("dark", hx * 0.015, [-hx * 0.5, hy * 2.75, -hz * 1.0], [-hx * 0.5, hy * 2.2, -hz * 1.0], { sides: 3 });
+    p.block("accent", [hx * 0.12, hy * 0.12, hx * 0.12], { at: [-hx * 0.5, hy * 2.15, -hz * 1.0] });
   }
 }
 

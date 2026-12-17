@@ -17,7 +17,7 @@
     "score": 40,
     "weight": 5,
     "color": "#9a8a5a",
-    "model": "tank",
+    "model": "scout",
     "max": 4
   },
   {
@@ -203,7 +203,7 @@
     "score": 300,
     "weight": 1,
     "color": "#6b6f78",
-    "model": "tank",
+    "model": "siege",
     "max": 1,
     "cost": 2
   }

@@ -6,15 +6,16 @@ import { session } from "../core/session";
 import { saveSettings, settings } from "../core/settings";
 import { GAME } from "../content/data";
 import { getMap, loadMap, type MapDef } from "../content/world";
-import { chassis, MECH_SCALE, PITCH_MAX, PITCH_MIN, type ChassisDef, type HpPart, type V3 } from "../content/mechs";
+import { chassis, mountActive, MECH_SCALE, PITCH_MAX, PITCH_MIN, type ChassisDef, type HpPart, type V3 } from "../content/mechs";
 import { falloff, WEAPONS, weaponOrNull } from "../content/weapons";
 import { F_GROUPS, F_JUMP, F_RELOAD, F_REPAIR, groupBit, type Fx, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type Snapshot } from "../net/protocol";
 import type { RoomClient } from "../net/RoomClient";
 import { quantizeCmd } from "../net/codec";
 import { createKCC, createMechCollider, createWorld, destroyPieces, initPhysics, mechCapsule, stepWorld, Q_STATIC, Q_STATIC_MECH, RAPIER, type PhysWorld } from "../sim/physics";
-import { stepMove, type MoveState, type Mover } from "../sim/movement";
+import { healthShare, needsRepair, stepMove, type MoveState, type Mover } from "../sim/movement";
 import { angleDiff, dirFrom, DT, lerpAngle, lerpPose, mountMuzzle, wrapAngle, type Pose } from "../sim/kinematics";
 import { WeaponState } from "../sim/weaponState";
+import { newLock, newMissile, NO_LOCK, type LockState } from "../sim/lock";
 import { projId, stepWeapons, weaponAim, type Shot } from "../sim/shots";
 import { MechModel, PLAYER_COLORS, TEAM_COLORS } from "../render/MechModel";
 import { addLights, MapRender, SUN_OFFSET } from "../render/MapRender";
@@ -111,11 +112,15 @@ export class GameScene implements Scene {
   private st: MoveState = { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0, slow: 0, rep: 0, mode: 0, abHeld: false, rx: 0, rz: 0 };
   private prevSt: MoveState = { ...this.st };
   private weapons: (WeaponState | null)[] = [];
+  /** the host's word on our lock-on (sim/lock.ts), as of the last snapshot */
+  private lock: LockState = newLock();
   private pending: InputCmd[] = [];
   private recent: InputCmd[] = [];
   private seq = 0;
   private camYaw = 0;
   private camPitch = 0;
+  /** the health share (healthShare) when the repair under way began, for its progress bar */
+  private repStart: number | null = null;
   private alive = false;
   private visualOffset = new THREE.Vector3();
   private aim: V3 = [0, 0, 0];
@@ -170,6 +175,7 @@ export class GameScene implements Scene {
     this.fx = new Effects(this.scene);
     this.debris = new Debris(this.scene, this.phys.world);
     this.fx.onExplosion = (p, r) => this.debris.push(p, r);
+    this.fx.targetPos = (key) => this.lockedAt(key);
     this.hud = new Hud(this.app.ui);
     this.nums = new DamageNumbers(this.hud.numsEl);
     this.npcs = new NpcRender(this.scene, this.phys.world, this.colliderOwner, this.hud.tagsEl);
@@ -409,7 +415,7 @@ export class GameScene implements Scene {
         const d = Math.hypot(f[3] - from[0], f[4] - from[1], f[5] - from[2]);
         this.fx.tracer(from, [f[3], f[4], f[5]], def, d >= def.range - 2 ? null : falloff(def, d));
       } else {
-        this.fx.spawnProjectile(projId(shooter, f[3], f[2], f[4]), [f[5], f[6], f[7]], [f[8], f[9], f[10]], def, false);
+        this.fx.spawnProjectile(projId(shooter, f[3], f[2], f[4]), [f[5], f[6], f[7]], [f[8], f[9], f[10]], def, false, 0, f.length > 11 ? { target: f[11]!, climbTo: f[12]! } : undefined);
       }
     }
 
@@ -443,6 +449,7 @@ export class GameScene implements Scene {
     this.st.rep = s.me.rp ?? 0;
     this.st.rx = s.me.rx ?? 0;
     this.st.rz = s.me.rz ?? 0;
+    this.lock = { key: s.me.lk ?? NO_LOCK, t: s.me.lp ?? 0, dist: s.me.ld ?? 0 };
     s.me.w.forEach((w, i) => {
       const ws = this.weapons[i];
       if (!w.length || !ws) return;
@@ -537,10 +544,11 @@ export class GameScene implements Scene {
 
   private simulate(cmd: InputCmd, withFx: boolean) {
     const hp = this.status.get(this.me)?.hp;
-    stepMove(this.mover, this.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0, repair: (cmd.f & F_REPAIR) !== 0 }, !!hp && hp.legs <= 0, DT, mods(this.myChassis, this.weapons, this.st.mode));
+    const damaged = needsRepair(this.myChassis, hp ?? this.myChassis.hp, this.weapons);
+    stepMove(this.mover, this.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0, repair: (cmd.f & F_REPAIR) !== 0, damaged }, !!hp && hp.legs <= 0, DT, mods(this.myChassis, this.weapons, this.st.mode));
     const pose: Pose = { x: this.st.x, y: this.st.y, z: this.st.z, legYaw: this.st.legYaw, torsoYaw: this.st.torsoYaw, pitch: cmd.p, mode: this.st.mode };
     this.shots.length = 0;
-    stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, pose, cmd, this.me, DT, withFx ? this.shots : null, this.st.mode, this.st.rep > 0);
+    stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, pose, cmd, this.me, DT, withFx ? this.shots : null, this.st.mode, this.st.rep > 0, this.lock);
     if (!withFx) return;
     for (const s of this.shots) {
       if (s.def.kind === "hitscan") {
@@ -548,7 +556,8 @@ export class GameScene implements Scene {
         const len = t ?? s.def.range;
         this.fx.tracer(s.origin, [s.origin[0] + s.dir[0] * len, s.origin[1] + s.dir[1] * len, s.origin[2] + s.dir[2] * len], s.def, t === null ? null : falloff(s.def, t));
       } else {
-        this.fx.spawnProjectile(projId(this.me, cmd.s, s.mount, s.pellet), s.origin, s.dir, s.def, true);
+        const lk = s.def.lock && s.target !== undefined ? { target: s.target, climbTo: Math.round(newMissile(s.origin, s.dist ?? 0, s.def.lock).climbTo * 10) / 10 } : undefined;
+        this.fx.spawnProjectile(projId(this.me, cmd.s, s.mount, s.pellet), s.origin, s.dir, s.def, true, 0, lk);
       }
     }
   }
@@ -721,9 +730,35 @@ export class GameScene implements Scene {
     }
   }
 
+  /** where a lock target (pilot id, or -1 - NPC id) is drawn now: its middle, or null when it is gone */
+  private lockedAt(key: number): V3 | null {
+    if (key === NO_LOCK) return null;
+    if (key < 0) return this.npcs.posOf(-1 - key);
+    const r = this.remotes.get(key);
+    return r && r.alive && r.model.root.visible ? [r.pose.x, r.pose.y + r.chassis.dims.torsoY, r.pose.z] : null;
+  }
+
+  /** the lock-on marker over the target, how far the lock is built (against the lock time) */
+  private placeLock(v: THREE.Vector3) {
+    const at = this.alive ? this.lockedAt(this.lock.key) : null;
+    const need = this.weapons.some((w, i) => w?.def.lock && w.hp > 0 && mountActive(this.myChassis, i, this.st.mode)) ? GAME.lock.time : 0;
+    if (!at || need <= 0) {
+      this.hud.lockAt(null);
+      return;
+    }
+    v.set(at[0], at[1], at[2]).project(this.camera);
+    if (v.z > 1) {
+      this.hud.lockAt(null);
+      return;
+    }
+    const f = this.lock.t / need;
+    this.hud.lockAt([((v.x + 1) / 2) * this.app.width, ((1 - v.y) / 2) * this.app.height], f, f >= 1 ? "LOCKED" : `LOCK ${Math.floor(f * 100)}%`);
+  }
+
   /** after the camera moved this frame, so tags don't trail it; the chevron points just over the mech */
   private placeTags() {
     const v = new THREE.Vector3();
+    this.placeLock(v);
     for (const r of this.remotes.values()) {
       if (!r.model.root.visible) continue;
       v.set(r.pose.x, r.pose.y + r.chassis.dims.height + 1.5, r.pose.z);
@@ -821,7 +856,7 @@ export class GameScene implements Scene {
 
   private updateHud() {
     const st = this.status.get(this.me);
-    this.hud.updateWeapons(this.weapons, this.aimDist);
+    this.hud.updateWeapons(this.weapons, this.aimDist, this.lock);
     this.hud.range(this.aimDist, this.aimTarget);
     const ab = this.myChassis.ability;
     if (ab) {
@@ -832,10 +867,19 @@ export class GameScene implements Scene {
     }
     this.hud.setMode(this.myChassis, this.st.mode);
     const meFlags = this.myFlags;
+    // charging fills with the charge; repairing fills from the health it started at to full health
     const rp = GAME.repair;
-    const rep = this.st.rep <= 0 ? [] : this.st.rep < rp.charge ? [`CHARGE ${Math.floor((this.st.rep / rp.charge) * 100)}%`] : [`REPAIR ${Math.floor(((this.st.rep - rp.charge) / rp.time) * 100)}%`];
+    const repairing = this.alive && this.st.rep >= rp.charge;
+    let repFill = this.alive && this.st.rep > 0 ? this.st.rep / rp.charge : 0;
+    if (repairing) {
+      const share = healthShare(this.myChassis, st?.hp ?? this.myChassis.hp, this.weapons);
+      this.repStart ??= share;
+      repFill = this.repStart >= 1 - 1e-6 ? 1 : Math.max(0, Math.min(1, (share - this.repStart) / (1 - this.repStart)));
+    } else this.repStart = null;
+    const pct = Math.floor(repFill * 100);
+    const rep = !this.alive || this.st.rep <= 0 ? [] : [{ text: `${repairing ? "REPAIR" : "CHARGE"} ${pct}%`, fill: repFill, cls: repairing ? "repair" : "charge" }];
     this.hud.effects(this.alive ? [...(this.st.slow > 0 ? ["SLOW"] : []), ...(meFlags & 8 ? ["MARKED"] : []), ...rep] : []);
-    this.touch?.repairState(this.alive ? this.st.rep / (rp.charge + rp.time) : 0, this.st.rep >= rp.charge);
+    this.touch?.repairState(repFill, repairing);
     this.hud.updateDoll(this.myChassis, st?.hp ?? this.myChassis.hp, this.weapons);
     this.hud.updateLegs(wrapAngle(this.st.legYaw - this.torsoRender), wrapAngle(this.camYaw - this.torsoRender));
     if (st && !st.alive && !this.ended) this.updateDeath(st.respawn);
