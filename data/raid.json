@@ -13,7 +13,7 @@
   "step": 1.6,
   "hoverSpring": 8,
   "hoverDamp": 4,
-  "playerKill": 100,
+  "playerKill": 300,
   "playerRemnant": 60,
   "pickupRadius": 9,
   "healShare": 0.3,

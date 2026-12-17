@@ -8,7 +8,7 @@ import { GAME } from "../content/data";
 import { getMap, loadMap, type MapDef } from "../content/world";
 import { chassis, MECH_SCALE, PITCH_MAX, PITCH_MIN, type ChassisDef, type HpPart, type V3 } from "../content/mechs";
 import { falloff, WEAPONS, weaponOrNull } from "../content/weapons";
-import { F_GROUPS, F_JUMP, F_RELOAD, groupBit, type Fx, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type Snapshot } from "../net/protocol";
+import { F_GROUPS, F_JUMP, F_RELOAD, F_REPAIR, groupBit, type Fx, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type Snapshot } from "../net/protocol";
 import type { RoomClient } from "../net/RoomClient";
 import { quantizeCmd } from "../net/codec";
 import { createKCC, createMechCollider, createWorld, destroyPieces, initPhysics, mechCapsule, stepWorld, Q_STATIC, Q_STATIC_MECH, RAPIER, type PhysWorld } from "../sim/physics";
@@ -108,7 +108,7 @@ export class GameScene implements Scene {
   /** the fire group RMB (or LMB, swapped) currently fires; 1..GAME.fireGroups, selected with the number keys */
   private activeGroup = 1;
   private mover!: Mover;
-  private st: MoveState = { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0, slow: 0, mode: 0, abHeld: false, rx: 0, rz: 0 };
+  private st: MoveState = { x: 0, y: 0, z: 0, legYaw: 0, torsoYaw: 0, vy: 0, grounded: false, jumpCd: 0, slow: 0, rep: 0, mode: 0, abHeld: false, rx: 0, rz: 0 };
   private prevSt: MoveState = { ...this.st };
   private weapons: (WeaponState | null)[] = [];
   private pending: InputCmd[] = [];
@@ -440,6 +440,7 @@ export class GameScene implements Scene {
     this.st.mode = (s.me.g >> 2) & 1;
     this.st.jumpCd = s.me.jc ?? 0;
     this.st.slow = s.me.sl ?? 0;
+    this.st.rep = s.me.rp ?? 0;
     this.st.rx = s.me.rx ?? 0;
     this.st.rz = s.me.rz ?? 0;
     s.me.w.forEach((w, i) => {
@@ -536,10 +537,10 @@ export class GameScene implements Scene {
 
   private simulate(cmd: InputCmd, withFx: boolean) {
     const hp = this.status.get(this.me)?.hp;
-    stepMove(this.mover, this.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0 }, !!hp && hp.legs <= 0, DT, mods(this.myChassis, this.weapons, this.st.mode));
+    stepMove(this.mover, this.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0, repair: (cmd.f & F_REPAIR) !== 0 }, !!hp && hp.legs <= 0, DT, mods(this.myChassis, this.weapons, this.st.mode));
     const pose: Pose = { x: this.st.x, y: this.st.y, z: this.st.z, legYaw: this.st.legYaw, torsoYaw: this.st.torsoYaw, pitch: cmd.p, mode: this.st.mode };
     this.shots.length = 0;
-    stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, pose, cmd, this.me, DT, withFx ? this.shots : null, this.st.mode);
+    stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, pose, cmd, this.me, DT, withFx ? this.shots : null, this.st.mode, this.st.rep > 0);
     if (!withFx) return;
     for (const s of this.shots) {
       if (s.def.kind === "hitscan") {
@@ -575,6 +576,7 @@ export class GameScene implements Scene {
     const fire = ((btn & activeBtn ? groupBit(this.activeGroup) : 0) | (btn & allBtn ? F_GROUPS : 0)) & F_GROUPS;
     const jump = this.input.consumeJump() ? F_JUMP : 0;
     const reload = this.input.consumeReload();
+    const repair = this.input.repairHeld() && !this.ended ? F_REPAIR : 0;
     // quantized exactly like the wire, so prediction matches what the host simulates
     const cmd: InputCmd = quantizeCmd({
       s: this.seq++,
@@ -582,7 +584,7 @@ export class GameScene implements Scene {
       mz: ax.mz,
       y: wrapAngle(this.camYaw),
       p: Math.max(PITCH_MIN, Math.min(PITCH_MAX, this.camPitch)),
-      f: fire | (reload ? F_RELOAD : 0) | jump,
+      f: fire | (reload ? F_RELOAD : 0) | jump | repair,
       a: [this.aim[0], this.aim[1], this.aim[2]],
       rt: this.renderTick(),
     });
@@ -710,7 +712,7 @@ export class GameScene implements Scene {
       r.model.setState(alive, st?.off ?? 0);
       r.model.setShield(alive && !!(ma[7] & 16));
       // tag: torso HP (the part that kills) out of the chassis' torso HP, effects as short labels
-      r.tag.set(st?.hp.torso ?? r.chassis.hp.torso, r.chassis.hp.torso, [ma[7] & 4 ? "SLOW" : "", ma[7] & 8 ? "MARK" : ""].filter(Boolean).join(" "));
+      r.tag.set(st?.hp.torso ?? r.chassis.hp.torso, r.chassis.hp.torso, [ma[7] & 4 ? "SLOW" : "", ma[7] & 8 ? "MARK" : ""].filter(Boolean).join(" "), !!(ma[7] & 32));
       prof.time("model", () => r.model.update(pose, alive ? r.speed : 0, dt, alive && air, this.groundAt));
       const cap = mechCapsule(r.chassis);
       r.collider.setEnabled(alive);
@@ -830,7 +832,10 @@ export class GameScene implements Scene {
     }
     this.hud.setMode(this.myChassis, this.st.mode);
     const meFlags = this.myFlags;
-    this.hud.effects(this.alive ? [...(this.st.slow > 0 ? ["SLOW"] : []), ...(meFlags & 8 ? ["MARKED"] : [])] : []);
+    const rp = GAME.repair;
+    const rep = this.st.rep <= 0 ? [] : this.st.rep < rp.charge ? [`CHARGE ${Math.floor((this.st.rep / rp.charge) * 100)}%`] : [`REPAIR ${Math.floor(((this.st.rep - rp.charge) / rp.time) * 100)}%`];
+    this.hud.effects(this.alive ? [...(this.st.slow > 0 ? ["SLOW"] : []), ...(meFlags & 8 ? ["MARKED"] : []), ...rep] : []);
+    this.touch?.repairState(this.alive ? this.st.rep / (rp.charge + rp.time) : 0, this.st.rep >= rp.charge);
     this.hud.updateDoll(this.myChassis, st?.hp ?? this.myChassis.hp, this.weapons);
     this.hud.updateLegs(wrapAngle(this.st.legYaw - this.torsoRender), wrapAngle(this.camYaw - this.torsoRender));
     if (st && !st.alive && !this.ended) this.updateDeath(st.respawn);
@@ -935,6 +940,7 @@ export class GameScene implements Scene {
             ["LMB / RMB", settings.swapFire ? "Fire active group / all" : "Fire all / active group"],
             ["1–5", "Select active group"],
             ["R", "Reload"],
+            ["H (hold)", "Repair"],
             ...(this.myChassis?.ability ? [["Space", this.myChassis.ability.name]] : []),
             ["Tab", "Scores"],
             ["Esc", "Menu"],

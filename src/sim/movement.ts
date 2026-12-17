@@ -17,6 +17,9 @@ export interface MoveState {
   jumpCd: number;
   /** seconds of slow left (IC-S): speed is multiplied by GAME.slowMul */
   slow: number;
+  /** self-repair: seconds since the key went down (0 = off). Charging up to GAME.repair.charge while the key is held
+   *  (let go: back to 0), then it repairs on its own until charge + time. The host sets it to 0 on a hit. */
+  rep: number;
   /** ability mode: 1 = rolled up (roll) or second weapon set active (swap) */
   mode: number;
   /** ability key was down on the previous input, for the toggles that act on a press */
@@ -31,6 +34,7 @@ export interface MoveInput {
   mz: number;
   y: number; // camera yaw
   jump: boolean;
+  repair: boolean;
 }
 
 export interface Mover {
@@ -40,6 +44,17 @@ export interface Mover {
 }
 
 const GRAVITY = GAME.gravity;
+
+/** self-repair progress (docs/combat.md#repair): charging while held, then repairing on its own until done */
+export function stepRepair(st: MoveState, held: boolean, dt: number): void {
+  const { charge, time } = GAME.repair;
+  if (st.rep < charge) st.rep = held ? st.rep + dt : 0;
+  else st.rep += dt;
+  if (st.rep >= charge + time) st.rep = 0;
+}
+
+/** in the repair phase (after the charge): the host restores HP this tick */
+export const repairing = (st: MoveState): boolean => st.rep >= GAME.repair.charge;
 /** a contact this close to vertical (|normal.y| at most this, about 70° and steeper) is a wall the ball can't climb */
 const WALL_NY = 0.35;
 
@@ -54,9 +69,10 @@ const WALL_NY = 0.35;
 export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: boolean, dt: number, mods?: { speed: number; turn: number }): number {
   const c = m.chassis;
   const turnK = 1 + (mods?.turn ?? 0);
-  // passive speed bonus, and the slow from IC-S hits
-  const topSpeed = c.speed * (1 + (mods?.speed ?? 0)) * (st.slow > 0 ? GAME.slowMul : 1);
+  // passive speed bonus, the slow from IC-S hits, and self-repair
+  const topSpeed = c.speed * (1 + (mods?.speed ?? 0)) * (st.slow > 0 ? GAME.slowMul : 1) * (st.rep > 0 ? GAME.repair.speedMul : 1);
   st.slow = Math.max(0, st.slow - dt);
+  stepRepair(st, inp.repair, dt);
   st.torsoYaw = approachAngle(st.torsoYaw, wrapAngle(inp.y), c.torsoTurnRate * turnK * dt);
   let mx = Math.max(-1, Math.min(1, inp.mx));
   let mz = Math.max(-1, Math.min(1, inp.mz));

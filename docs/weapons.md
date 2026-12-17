@@ -23,10 +23,12 @@ Not everything on a hardpoint shoots. These are meant as **additions**: a good l
 | Light | **IC-S Mk. IV** | Low-damage spray; each hit **slows** the target for a moment (refreshed by every hit). |
 | Light | **PLT-L** | Passive: takes a share off the damage you receive. It protects **weapons and legs** in full and the **torso** only partly, so it is worth less than a weapon for survival of the mech itself. |
 | Light | **SRV-L** | Passive: faster movement and turning. |
+| Light | **EZ-D** | Weak rapid beam; a share of the damage it deals **repairs** the shooter's most damaged part ([combat.md](combat.md#repair)). Works on NPCs too. |
 | Medium | **LKR II** | Designator: hits **mark** the target, and your damage to it is multiplied for a few seconds. |
 | Medium | **SH-LD** | **Shield**: no fire. A wall beside the arm, as tall and long as the mech's side, with very high durability: it covers that side. Only fits arms with the `shield` feature. |
 | Medium | **FCS-M** | Passive: more damage dealt. |
 | Medium | **LDR-M** | Passive: faster reloads and recharges. |
+| Medium | **RGN-M** | Passive: **regeneration**, a slow repair of the most damaged part, starting a few seconds after the last hit taken. |
 | Heavy | **SH-HD** | **Barrier**: no fire. A bubble round the mech; incoming damage drains its ammo first, which is its hit points. It recharges after a pause without hits, and running dry overheats it for a long reload. |
 
 Passives work while the weapon is online (durability above zero) and out (not stowed, not retracted into a ball); several of the same stack, and armour is capped. **The damage and reload passives are tuned to just barely pay off**: they only beat a weapon in a build made for them (FCS-M: a lot of other firepower and a weak medium alternative; LDR-M: mostly single-shot lasers and cannons, whose cycle is their reload), never in an average loadout. Support weapons never take part in fire groups. Slow and mark are applied by the host; the slow is part of the movement state so prediction stays exact. Support weapons are exempt from the DPS balance rules below: they trade damage for an effect.
@@ -63,7 +65,7 @@ Multiplier by travelled distance: an optional ramp up from close range, full up 
 Every weapon belongs to any number of the **5 fire groups**, set in the Hangar (toggle each group pill per hardpoint; a weapon can be in several, or none). In a match:
 
 - **1–5 select the active group**, one at a time. Weapons not in it are dimmed in the HUD.
-- **LMB fires every weapon regardless of group, RMB fires the active group.** On a touch screen the big fire button is LMB and the smaller one RMB.
+- **LMB fires every weapon regardless of group, RMB fires the active group.** On a touch screen there is one fire button and a switch for which of the two it is ([ui-design.md](ui-design.md#touch)).
 - A setting **swaps the buttons** (LMB active group, RMB all; on touch the big button fires the group).
 
 This makes a loadout's groups presets to switch between (e.g. a close-range set and a long-range set on the same mech), not an on/off toggle per weapon. Default assignment: every weapon in group 1; split them in the Hangar.

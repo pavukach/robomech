@@ -24,6 +24,8 @@ export const WEAPON_STATS: StatDef[] = [
   { key: "speedBonus", label: "Speed %", max: maxOf((w) => (w.passive?.speed ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "turnBonus", label: "Turn %", max: maxOf((w) => (w.passive?.turn ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "reloadBonus", label: "Reload speed %", max: maxOf((w) => (w.passive?.reload ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(0) },
+  { key: "regen", label: "Regen %/s", max: maxOf((w) => (w.passive?.regen ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(1) },
+  { key: "leech", label: "Leech %", max: maxOf((w) => (w.leech ?? 0) * 100), better: "high", fmt: (v) => v.toFixed(0) },
   { key: "hp", label: "Durability", max: maxOf((w) => w.hp), better: "high" },
 ];
 
@@ -46,6 +48,7 @@ function effectFacts(w: WeaponDef): [string, string][] {
   const f: [string, string][] = [];
   if (w.slow) f.push(["Slow", `-${n0((1 - GAME.slowMul) * 100)}% speed for ${w.slow} s per hit`]);
   if (w.mark) f.push(["Mark", `+${n0((w.mark.mul - 1) * 100)}% of your damage to it for ${w.mark.time} s`]);
+  if (w.leech) f.push(["Leech", `${n0(w.leech * 100)}% of damage dealt repairs your most damaged part`]);
   if (w.splash) f.push(["Splash", `${w.splash} m, fading with distance`]);
   if (w.kind === "shield") f.push(["Cover", "plate over the arm's side, takes hits first"]);
   if (w.kind === "barrier") f.push(["Barrier", `soaks ${w.clip} damage, then ${w.reloadTime} s down`]);
@@ -53,6 +56,7 @@ function effectFacts(w: WeaponDef): [string, string][] {
   if (p?.armour) f.push(["Armour", `-${n0(p.armour * 100)}% damage to weapons and legs, -${n0(p.armour * GAME.armourTorso * 100)}% to torso`]);
   if (p?.damage) f.push(["Damage", `+${n0(p.damage * 100)}% on every weapon`]);
   if (p?.reload) f.push(["Reload", `${n0(p.reload * 100)}% faster reloads and recharges, not fire rate`]);
+  if (p?.regen) f.push(["Regen", `${+(p.regen * 100).toFixed(1)}% of max per second to the most damaged part, ${GAME.regenDelay} s after the last hit`]);
   if (p?.speed || p?.turn) f.push(["Mobility", `+${n0((p.speed ?? 0) * 100)}% speed, +${n0((p.turn ?? 0) * 100)}% turning`]);
   return f;
 }
@@ -82,6 +86,8 @@ export function weaponItem(w: WeaponDef): CarouselItem<string> {
       speedBonus: pct(w.passive?.speed),
       turnBonus: pct(w.passive?.turn),
       reloadBonus: pct(w.passive?.reload),
+      regen: pct(w.passive?.regen),
+      leech: pct(w.leech),
       hp: w.hp,
     },
     facts: [

@@ -4,6 +4,8 @@
   "nextMatch": 10,
   "minFalloff": 0.2,
   "slowMul": 0.5,
+  "repair": { "charge": 3, "time": 5, "speedMul": 0.5, "reloadMul": 0.5 },
+  "regenDelay": 3,
   "armourTorso": 0.7,
   "mechScale": 2.5,
   "gravity": 75,

@@ -18,6 +18,13 @@ Code: `src/sim/` (shared by host and predicting client), `src/scenes/GameScene.t
 - **Lag compensation:** hitscan, projectiles and splash test targets where the shooter saw them, capped. See [netcode.md](netcode.md#lag-compensation).
 - **Damage dealt** (kills, deaths, scoreboard, the HUD's live readout, end-of-match callouts: [ui-design.md](ui-design.md#hud)) credits the attacker with what was actually removed, not the raw hit — a shot that overkills an already-low part doesn't inflate the total.
 
+## Repair
+
+- **Self-repair:** hold `H` (the repair button on touch). After a **charge** of a few seconds it starts and runs on its own, bringing **everything back to full** (torso, legs, every weapon) over a few more seconds; destroyed weapons and legs come back online as it goes. **Any hit taken** (a barrier soaking it counts) cancels it, charging or under way, and the key must be held again. Letting go during the charge cancels it too. From the first moment held until it ends, **speed and reload speed are halved**. Others see a green cross on the pilot's tag. Numbers: `repair` in `data/game.json`.
+- **Repair pack** (raid): a share of every part at once, the same way ([raid.md](raid.md)).
+- **Regeneration** (RGN-M) and **leech** (EZ-D, [weapons.md](weapons.md#support-weapons)) heal the **most damaged working part**: the lowest share of its max among torso, legs and online weapons; what it can't take goes on to the next. They never bring a destroyed part back. Regeneration waits `regenDelay` seconds after the last hit.
+- The repair state is part of the movement state, so the predicting client slows down and reloads slower exactly as the host does; the host clears it on a hit and the client learns that from its snapshot.
+
 ## Aiming
 
 The torso trails the camera, so the HUD shows two marks:
@@ -37,6 +44,7 @@ Each weapon fires along the torso's forward direction, pulled toward the camera'
 ## Decisions
 
 - **"Make weapons bigger, so they can be reliably hit and/or used as shields":** models grew about 1.4× and every weapon got its own hit box, the arm ones included (that is how the arm's zone grew to match: the forearm box is unchanged). An offline weapon's box disappears rather than passing hits through, since nothing is drawn there any more.
+- **"Button to heal yourself (hold H), 3 s to activate, then it repairs in another 5 s; damage resets activation", "full, 50 % penalty on moving and reload, an icon so others know":** once the charge is done the repair runs without holding the key (so a phone's thumbs stay free); a hit cancels it at any stage. The penalty covers the charge as well as the repair. Destroyed parts come back, as with the repair pack.
 - **Shields keep only their plate box** (`cover`), no weapon box.
 - **Bee-K rolled up** has only its body box: legs and weapons are retracted into the ball.
 - The cross and the shooter's own tracers still read the mechs' movement colliders, not the hit boxes, so they don't see a barrel that sticks out past them; only the host resolves hits.

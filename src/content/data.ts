@@ -15,6 +15,11 @@ export interface GameData {
   minFalloff: number;
   /** speed multiplier while slowed (IC-S) */
   slowMul: number;
+  /** self-repair (docs/combat.md#repair): hold `charge` s to start, then everything comes back to full over `time` s;
+   *  from the first second held to the end, speed and reload speed are multiplied by these */
+  repair: { charge: number; time: number; speedMul: number; reloadMul: number };
+  /** a regeneration passive (RGN-M) works only this many seconds after the last hit taken */
+  regenDelay: number;
   /** share of passive armour that applies to hits on the torso (weapons and legs get all of it) */
   armourTorso: number;
   /** mech models are drawn at this fraction of their real size and scaled up (docs/models.md) */

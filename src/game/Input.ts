@@ -102,6 +102,14 @@ export class Input {
     this.jumpHeld = down;
     if (down) this.jumpLatch = true;
   }
+  /** self-repair key (H), or the touch repair button */
+  private repairTouch = false;
+  touchRepair(down: boolean) {
+    this.repairTouch = down;
+  }
+  repairHeld(): boolean {
+    return this.locked && (this.repairTouch || this.keys.has("KeyH"));
+  }
   touchReload() {
     this.reload = true;
   }
@@ -112,6 +120,7 @@ export class Input {
   private releaseTouch() {
     this.touchMove.mx = this.touchMove.mz = 0;
     this.jumpHeld = false;
+    this.repairTouch = false;
     this.buttons = 0;
   }
 

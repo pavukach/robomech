@@ -1700,6 +1700,32 @@ tr.me td {
 .tag-fx:empty {
   display: none;
 }
+/* self-repair: a green cross before the name */
+.tag-rep {
+  position: relative;
+  width: 11px;
+  height: 11px;
+  flex: none;
+  align-self: center;
+}
+.tag-rep::before,
+.tag-rep::after {
+  content: "";
+  position: absolute;
+  background: var(--green);
+}
+.tag-rep::before {
+  left: 4px;
+  top: 0;
+  width: 3px;
+  height: 11px;
+}
+.tag-rep::after {
+  left: 0;
+  top: 4px;
+  width: 11px;
+  height: 3px;
+}
 .tag-hp {
   display: flex;
   align-items: center;
@@ -1922,7 +1948,6 @@ html[data-touch] {
   bottom: 0;
   width: 66px;
   height: 66px;
-  border-left: 4px solid var(--red);
 }
 .touch .tc-fire2 svg {
   width: 30px;
@@ -1950,6 +1975,23 @@ html[data-touch] {
   bottom: 100px;
   width: 44px;
   height: 44px;
+}
+.tc-repair {
+  right: 50px;
+  bottom: 100px;
+  width: 44px;
+  height: 44px;
+  border-left: 4px solid var(--green);
+}
+/* self-repair: charge and repair fill it from the bottom */
+.tc-repair .cd {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0;
+  background: var(--green);
+  opacity: 0.3;
 }
 .touch .hidden {
   display: none;

@@ -66,7 +66,7 @@ export interface InputCmd {
   rt: number; // client's render tick (for hit rewind)
 }
 
-/** snapshot mech tuple: id, x, y, z, legYaw, torsoYaw, pitch, flags (bit 0 alive, 1 ability mode, 2 slowed, 3 marked, 4 barrier up), hpTorso, hpLegs, offline-weapons bitmask (bit = mount index), respawnIn, score */
+/** snapshot mech tuple: id, x, y, z, legYaw, torsoYaw, pitch, flags (bit 0 alive, 1 ability mode, 2 slowed, 3 marked, 4 barrier up, 5 self-repairing), hpTorso, hpLegs, offline-weapons bitmask (bit = mount index), respawnIn, score */
 export type SnapMech = [number, number, number, number, number, number, number, number, number, number, number, number, number];
 
 /** fx: ["h", mechId, mountIdx, ex, ey, ez] hitscan tracer to end point
@@ -87,7 +87,7 @@ export interface Snapshot {
   k: number; // host tick
   a: number; // last processed input seq of recipient
   m: SnapMech[];
-  me?: { x: number; y: number; z: number; ly: number; ty: number; vy: number; g: number /* bit 0 grounded, bit 1 ability key held, bit 2 ability mode */; jc: number; sl: number; /* ball roll velocity */ rx: number; rz: number; w: number[][] };
+  me?: { x: number; y: number; z: number; ly: number; ty: number; vy: number; g: number /* bit 0 grounded, bit 1 ability key held, bit 2 ability mode */; jc: number; sl: number; /* self-repair progress, s */ rp: number; /* ball roll velocity */ rx: number; rz: number; w: number[][] };
   fx: Fx[];
   npc: SnapNpc[];
   pk: SnapPick[];
@@ -134,4 +134,6 @@ export type HitMark = [number, number, number, number, number, number];
 export const F_GROUPS = 31;
 export const F_RELOAD = 32;
 export const F_JUMP = 64;
+/** self-repair key held (H) */
+export const F_REPAIR = 128;
 export const groupBit = (g: number): number => 1 << (g - 1);

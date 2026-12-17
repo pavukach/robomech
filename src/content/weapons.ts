@@ -29,6 +29,7 @@ export interface Passive {
   speed?: number; // movement speed
   turn?: number; // leg and torso turn rates
   reload?: number; // reload and recharge speed
+  regen?: number; // share of a part's max HP per second, to the most damaged part (paused after a hit)
 }
 
 export interface WeaponDef {
@@ -45,6 +46,8 @@ export interface WeaponDef {
   /** a hit marks the target: this mech's damage to it is multiplied for `time` seconds */
   mark?: { time: number; mul: number };
   passive?: Passive;
+  /** this share of the damage it deals comes back as repair to the shooter's most damaged part */
+  leech?: number;
   damage: number; // per pellet / projectile, at full strength
   pellets: number; // projectiles or rays per shot
   spread: number; // degrees (cone half-angle)

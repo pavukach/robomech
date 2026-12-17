@@ -56,10 +56,12 @@ export function stepWeapons(
   dt: number,
   out: Shot[] | null,
   mode = 0,
+  /** self-repair under way: reloads at GAME.repair.reloadMul */
+  repair = false,
 ): void {
   const reload = (cmd.f & F_RELOAD) !== 0;
   const yawErr = Math.abs(angleDiff(cmd.y, pose.torsoYaw));
-  const reloadSpeed = (1 + mods(c, weapons, mode).reload) * (c.ability?.id === "roll" && mode ? c.ability.reloadMul ?? 1 : 1);
+  const reloadSpeed = (1 + mods(c, weapons, mode).reload) * (c.ability?.id === "roll" && mode ? c.ability.reloadMul ?? 1 : 1) * (repair ? GAME.repair.reloadMul : 1);
   for (let i = 0; i < weapons.length; i++) {
     const w = weapons[i];
     if (!w) continue;

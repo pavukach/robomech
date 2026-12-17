@@ -7,9 +7,9 @@ Raid is the only mode for now. Free-for-all and team deathmatch are still in the
 ## Rules
 
 - **Everyone for themselves, against the machines.** NPCs spawn and hunt the pilots. The pilot with the most **score** when the time runs out (5 minutes) wins. There is no score limit.
-- **Score comes from:** killing an NPC (its own value), killing another pilot, and picking up a **remnant**.
+- **Score comes from:** killing an NPC (its own value), killing another pilot (worth as much as the boss, `playerKill`), and picking up a **remnant**.
 - A destroyed pilot leaves a **remnant** worth score. Anyone drives over it to take it. It expires after a while, so fights near it are a decision. NPCs leave no scrap.
-- An **engineer** leaves a **repair pack** (a green crate with white crosses, [models.md](models.md#pickups)) where it dies: whoever drives over it gets a share of their torso and leg HP back.
+- An **engineer** leaves a **repair pack** (a green crate with white crosses, [models.md](models.md#pickups)) where it dies: whoever drives over it gets a share of every part back, torso, legs and weapons, the way a self-repair does ([combat.md](combat.md#repair)): a destroyed weapon (or legs) comes back online with that share.
 - Pilots can be killed by NPCs as well as each other; a pilot killed by an NPC pays nobody except through the remnant on the ground.
 
 ## NPCs
@@ -58,6 +58,8 @@ A destroyed pilot **deploys by hand**. The panel shows the timer; once it is out
 - **"NPCs are normal moving colliders, pushing works, mechs go over tanks":** NPC hulls now block mechs too (they used to pass through), on the host and in the client's prediction (the client's hull collider sits where the NPC is drawn, so a push or a moving NPC can cost a small correction). Pushing is a host-side shove after each controller move (`HostSim.pushFrom`), not a rigid-body simulation: deterministic movement and prediction stay as they were, and a pushed mech learns its new place from the snapshot. Hover NPCs look for the ground below them, not the top of a bridge over them.
 - **Slingerer bursts:** an NPC may fire a volley (`burst` shots, `burstGap` apart, then the `interval` pause), like the player's Sling clip; damage per shot was lowered so its DPS stays about the same.
 - **Spawn rate after the new enemies:** a wave used to be 1–2 NPCs. With cheap, fragile types (crawlers, drones) in the mix they died faster than they came, so fewer were alive at any time, though each wave had more bodies. Waves now spend a cost budget (2–3.5, every 12 s) until it or the cap is used.
+- **"More reward for killing other players":** a pilot kill went from a tank's worth to a siege's (`playerKill`); the remnant left behind is unchanged.
+- **"Make heal also heal weapons, probably also restore them":** the repair pack restores the same share of every part, weapons included, and brings destroyed ones (and destroyed legs) back online with that share.
 - **"Taking their remnants"** was read as the pickup left by a destroyed pilot (and by destroyed NPCs): a collectible worth score, not a heal or an ammo refill.
 - **"Simple tanks and such"**: three tank types with the same AI and different numbers. Adding one is a data entry.
 - **Practice** also runs the five-minute raid, so the whole mode can be tried offline.

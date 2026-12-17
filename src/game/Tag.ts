@@ -24,6 +24,8 @@ function toScreen(p: THREE.Vector3, camera: THREE.Camera, w: number, hgt: number
 export class Tag {
   readonly el: HTMLElement;
   private fx = h("span", { class: "tag-fx" });
+  /** a green cross while the pilot self-repairs */
+  private rep = h("i", { class: "tag-rep hidden" });
   private fill = h("i", { class: "tag-fill" });
   private val = h("span", { class: "tag-v" });
   private last = "";
@@ -32,17 +34,17 @@ export class Tag {
     this.el = h(
       "div",
       { class: `tag ${side}` },
-      h("div", { class: "tag-box" }, h("div", { class: "tag-head" }, h("span", { class: "tag-name" }, name), this.fx), h("div", { class: "tag-hp" }, h("div", { class: "tag-bar" }, this.fill), this.val)),
+      h("div", { class: "tag-box" }, h("div", { class: "tag-head" }, this.rep, h("span", { class: "tag-name" }, name), this.fx), h("div", { class: "tag-hp" }, h("div", { class: "tag-bar" }, this.fill), this.val)),
       h("i", { class: "tag-chev" }),
     );
     this.el.style.display = "none";
     parent.append(this.el);
   }
 
-  /** HP and effect labels (e.g. "SLOW MARK"); the DOM is touched only on change */
-  set(cur: number, max: number, fx = "") {
+  /** HP, effect labels (e.g. "SLOW MARK") and the repair cross; the DOM is touched only on change */
+  set(cur: number, max: number, fx = "", repair = false) {
     const c = Math.max(0, Math.ceil(cur));
-    const key = `${c}/${max} ${fx}`;
+    const key = `${c}/${max} ${fx} ${repair}`;
     if (key === this.last) return;
     this.last = key;
     const f = max > 0 ? Math.min(1, c / max) : 0;
@@ -50,6 +52,7 @@ export class Tag {
     this.el.dataset.level = level(f);
     this.val.textContent = `${c}/${max}`;
     this.fx.textContent = fx;
+    this.rep.classList.toggle("hidden", !repair);
   }
 
   /** `anchor`: the world point the chevron points at (just over the model); hidden when `show` is off, behind the camera or too far */

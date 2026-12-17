@@ -6,11 +6,11 @@ import type { Input } from "./Input";
 
 const STICK_R = 54; // px of drag for full deflection
 const DEAD = 0.12;
-/** fire buttons double as an aim stick: px from where the finger landed for full turn speed, and the dead zone */
-const AIM_R = 70;
-const AIM_DEAD = 10;
+/** the fire button is an aim stick: px from its centre for full turn speed, and the dead zone round the centre */
+const AIM_R = 120;
+const AIM_DEAD = 14;
 /** full-deflection turn speed, in look px per second (the same units as a drag, so sensitivity applies) */
-const AIM_RATE = 900;
+const AIM_RATE = 700;
 
 /** stroke icons, 24 px grid: names on the buttons would be letters, these read at a glance */
 const ICONS: Record<string, string> = {
@@ -23,6 +23,7 @@ const ICONS: Record<string, string> = {
   dash: '<path d="M5 6l6 6-6 6M12 6l6 6-6 6"/>',
   roll: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16"/>',
   swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>',
+  repair: '<path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/>',
 };
 const icon = (name: string) => {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -31,13 +32,14 @@ const icon = (name: string) => {
   return s;
 };
 
-/** a finger on a fire button: held while down, and turns the view at a speed set by how far it has slid */
+/** a finger on the fire button: held while down, and turns the view at a speed set by how far it is from the button's centre */
 type Aim = { id: number; x: number; y: number; rx: number; ry: number };
 
 /**
  * On-screen controls, drawn over the HUD while playing:
  * left = fixed move stick, right = drag to look,
- * buttons for fire (active group / all groups, both also aim), ability, reload, fire groups, scores and menu.
+ * the fire button (also the aim stick) and the switch for what it fires (all weapons / the active group), ability,
+ * repair, reload, fire groups, scores and menu.
  */
 export class TouchControls {
   root: HTMLElement;
@@ -46,7 +48,13 @@ export class TouchControls {
   private aimRing = h("div", { class: "tc-aim hidden" }, h("i"));
   private aimDot = this.aimRing.firstElementChild as HTMLElement;
   private fireA = h("button", { class: "tc-btn tc-fire" });
-  private fireB = h("button", { class: "tc-btn tc-fire2" });
+  /** the fire mode switch: lit = the fire button fires the active group, off = every weapon */
+  private fireB = h("button", { class: "tc-btn tc-fire2" }, icon("fire"));
+  private groupMode = false;
+  /** the mouse button bit the fire button holds down now (0: not held) */
+  private fireBit = 0;
+  private repair = h("button", { class: "tc-btn tc-repair" }, icon("repair"));
+  private repairFill = h("i", { class: "cd" });
   private groups: HTMLElement[] = [];
   private jump = h("button", { class: "tc-btn tc-jump hidden" });
   private jumpFill = h("i", { class: "cd" });
@@ -90,23 +98,36 @@ export class TouchControls {
       el.addEventListener("lostpointercapture", end);
     };
 
-    // fire buttons: held as long as the finger is down, wherever it slides; sliding off the landing point turns
-    const fire = (el: HTMLElement, bit: number) =>
-      hold(
-        el,
-        (e) => {
-          input.touchButton(bit, true);
-          this.aims.push({ id: e.pointerId, x: e.clientX, y: e.clientY, rx: 0, ry: 0 });
-        },
-        (e) => {
-          input.touchButton(bit, false);
-          this.aims = this.aims.filter((a) => a.id !== e.pointerId);
-          this.drawAim();
-        },
-        (e) => this.aimMove(e),
-      );
-    fire(this.fireA, 1);
-    fire(this.fireB, 2);
+    // the fire button: held as long as the finger is down, wherever it slides; it is a stick round its own centre
+    hold(
+      this.fireA,
+      (e) => {
+        this.fireBit = this.modeBit();
+        input.touchButton(this.fireBit, true);
+        const r = this.fireA.getBoundingClientRect();
+        this.aims.push({ id: e.pointerId, x: r.left + r.width / 2, y: r.top + r.height / 2, rx: 0, ry: 0 });
+        this.aimMove(e);
+      },
+      (e) => {
+        input.touchButton(this.fireBit, false);
+        this.fireBit = 0;
+        this.aims = this.aims.filter((a) => a.id !== e.pointerId);
+        this.drawAim();
+      },
+      (e) => this.aimMove(e),
+    );
+    // the switch: what the fire button fires (a held fire button changes over at once)
+    this.fireB.addEventListener("pointerdown", () => {
+      this.groupMode = !this.groupMode;
+      this.showMode();
+      if (this.fireBit) {
+        input.touchButton(this.fireBit, false);
+        this.fireBit = this.modeBit();
+        input.touchButton(this.fireBit, true);
+      }
+    });
+    this.repair.append(this.repairFill);
+    hold(this.repair, () => input.touchRepair(true), () => input.touchRepair(false));
     this.jump.append(this.jumpFill);
     this.setAbility(ability);
     hold(this.jump, () => input.touchJump(true), () => input.touchJump(false));
@@ -135,7 +156,7 @@ export class TouchControls {
       this.aimRing,
       h("div", { class: "tc-top" }, menu, scores),
       h("div", { class: "tc-groups" }, ...this.groups),
-      h("div", { class: "tc-right" }, this.jump, reload, this.fireB, this.fireA),
+      h("div", { class: "tc-right" }, this.jump, this.repair, reload, this.fireB, this.fireA),
     );
     // a long press must not open the context menu or start a selection: Android cancels the pointer when it does
     this.root.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -148,9 +169,7 @@ export class TouchControls {
   setActive(on: boolean) {
     this.root.classList.toggle("hidden", !on);
     if (on) {
-      // button meaning follows the swap-fire setting (button 1 = LMB = the big button: all weapons unless swapped)
-      this.fireA.replaceChildren(icon(settings.swapFire ? "fire" : "all"));
-      this.fireB.replaceChildren(icon(settings.swapFire ? "all" : "fire"));
+      this.showMode();
     } else {
       this.stickId = this.lookId = -1;
       this.aims = [];
@@ -165,6 +184,22 @@ export class TouchControls {
         this.root.querySelector(".lit")?.classList.remove("lit");
       }
     }
+  }
+
+  /** the mouse button the fire button stands for: LMB fires all, RMB the active group (the swap setting flips that) */
+  private modeBit(): number {
+    return this.groupMode !== settings.swapFire ? 2 : 1;
+  }
+
+  private showMode() {
+    this.fireA.replaceChildren(icon(this.groupMode ? "fire" : "all"));
+    this.fireB.classList.toggle("lit", this.groupMode);
+  }
+
+  /** self-repair on its button: `progress` of the whole charge and repair fills it, amber once repairing */
+  repairState(progress: number, repairing: boolean) {
+    this.repairFill.style.height = `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%`;
+    this.repair.classList.toggle("lit", repairing);
   }
 
   /** the ability button follows the chassis (a new preset may have another one, or none) */
@@ -183,7 +218,7 @@ export class TouchControls {
     this.groups.forEach((g, i) => g.classList.toggle("lit", i + 1 === n));
   }
 
-  /** per frame: a fire finger slid off its landing point turns the view */
+  /** per frame: a fire finger off the button's centre turns the view */
   update(dt: number) {
     const a = this.aims[this.aims.length - 1];
     if (a && (a.rx || a.ry)) this.input.touchLook(a.rx * AIM_RATE * dt, a.ry * AIM_RATE * dt);
@@ -195,20 +230,21 @@ export class TouchControls {
     const dx = e.clientX - a.x;
     const dy = e.clientY - a.y;
     const len = Math.hypot(dx, dy);
-    // past the dead zone the rate grows with the square of the offset: fine aim near the middle, fast turns at the rim
+    // past the dead zone the rate grows with the square of the offset, over a wide ring: fine aim near the middle
     const m = len <= AIM_DEAD ? 0 : Math.min(1, (len - AIM_DEAD) / (AIM_R - AIM_DEAD));
     a.rx = len ? (dx / len) * m * m : 0;
     a.ry = len ? (dy / len) * m * m : 0;
     this.drawAim();
   }
 
-  /** a ring where the fire finger landed and a dot at its offset, while it is off the middle */
+  /** a ring round the fire button and a dot at the finger's offset, while it is off the middle */
   private drawAim() {
     const a = this.aims[this.aims.length - 1];
     if (!a || (!a.rx && !a.ry)) return this.aimRing.classList.add("hidden");
     const len = Math.hypot(a.rx, a.ry);
     const r = Math.sqrt(len) * AIM_R;
     this.aimRing.classList.remove("hidden");
+    this.aimRing.style.width = this.aimRing.style.height = `${AIM_R * 2}px`;
     this.aimRing.style.left = `${a.x}px`;
     this.aimRing.style.top = `${a.y}px`;
     this.aimDot.style.transform = `translate(calc(-50% + ${(a.rx / len) * r}px), calc(-50% + ${(a.ry / len) * r}px))`;

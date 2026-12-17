@@ -2,7 +2,7 @@
  *
  *   u32 k | u8 dk (baseline = tick k - dk, 0: none, a full snapshot) | vi a - base.a | vi time - base.time
  *   table*3 (mechs, NPCs, pickups):  vu nRemoved | u16 id* | vu nChanged | (u16 id | u8 group mask | group fields)*
- *   me:      u8 present | u16 field mask | changed fields (f64 x,y,z,ly,ty,vy,jc,sl,rx,rz; u8 g) | u8 nWeapons | u16 changed mask | weapon*
+ *   me:      u8 present | u16 field mask | changed fields (f64 x,y,z,ly,ty,vy,jc,sl,rp,rx,rz; u8 g) | u8 nWeapons | u16 changed mask | weapon*
  *   weapon:  u8 present | u16 ammo | u8 state | u16 timer | i16 cooldown | u16 sinceFire | u16 refillAcc (ms) | u16 hp | u8 armed
  *   fx:      vu n | entry*
  *     "h": u8 0 | u16 mech | u8 mount | i16 end x,y,z (2.5 cm)
@@ -216,7 +216,7 @@ const WK: Kind[] = ["u16", "u8", "u16", "i16", "u16", "u16", "u16", "u8"];
 const WS = [1, 1, 1000, 1000, 1000, 1000, 1, 1];
 /** time since firing is only ever compared with a refill delay, so it stops mattering past the longest one */
 const SINCE_CAP = Math.ceil(Math.max(1, ...WEAPONS.map((x) => x.refillDelay ?? 1))) + 1;
-const ME_FIELDS = 11; // x y z ly ty vy jc sl rx rz (f64), g (u8)
+const ME_FIELDS = 12; // x y z ly ty vy jc sl rp rx rz (f64), g (u8)
 const ME_ALL = (1 << ME_FIELDS) - 1;
 
 /** the recipient's own state, quantized where it is (the weapons' timers) and exact where it must be */
@@ -227,14 +227,14 @@ interface MeQ {
 
 function meQ(me: NonNullable<Snapshot["me"]>): MeQ {
   return {
-    f: [me.x, me.y, me.z, me.ly, me.ty, me.vy, me.jc, me.sl, me.rx, me.rz, me.g],
+    f: [me.x, me.y, me.z, me.ly, me.ty, me.vy, me.jc, me.sl, me.rp, me.rx, me.rz, me.g],
     w: me.w.map((ws) => (ws.length ? WK.map((k, i) => quant(k, (i === 4 ? Math.min(ws[i], SINCE_CAP) : (ws[i] ?? (i === 7 ? 1 : 0))) * WS[i])) : null)),
   };
 }
 
 function meOut(q: MeQ): NonNullable<Snapshot["me"]> {
-  const [x, y, z, ly, ty, vy, jc, sl, rx, rz, g] = q.f;
-  return { x, y, z, ly, ty, vy, g, jc, sl, rx, rz, w: q.w.map((ws) => (ws ? ws.map((v, i) => v / WS[i]) : [])) };
+  const [x, y, z, ly, ty, vy, jc, sl, rp, rx, rz, g] = q.f;
+  return { x, y, z, ly, ty, vy, g, jc, sl, rp, rx, rz, w: q.w.map((ws) => (ws ? ws.map((v, i) => v / WS[i]) : [])) };
 }
 
 function sameWeapon(a: number[] | null | undefined, b: number[] | null | undefined): boolean {

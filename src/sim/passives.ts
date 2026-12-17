@@ -9,13 +9,14 @@ export interface Mods {
   speed: number;
   turn: number;
   reload: number;
+  regen: number;
 }
 
 export const MAX_ARMOUR = 0.5;
 
 /** shared by host and predicting client: depends only on the loadout, weapon durability and the ability mode */
 export function mods(c: ChassisDef, weapons: (WeaponState | null)[], mode: number): Mods {
-  const m: Mods = { armour: 0, damage: 0, speed: 0, turn: 0, reload: 0 };
+  const m: Mods = { armour: 0, damage: 0, speed: 0, turn: 0, reload: 0, regen: 0 };
   weapons.forEach((w, i) => {
     const p = w?.def.passive;
     if (!w || !p || w.hp <= 0 || !mountActive(c, i, mode)) return;
@@ -24,6 +25,7 @@ export function mods(c: ChassisDef, weapons: (WeaponState | null)[], mode: numbe
     m.speed += p.speed ?? 0;
     m.turn += p.turn ?? 0;
     m.reload += p.reload ?? 0;
+    m.regen += p.regen ?? 0;
   });
   m.armour = Math.min(MAX_ARMOUR, m.armour);
   return m;
