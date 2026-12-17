@@ -8,7 +8,7 @@ import { GAME } from "../content/data";
 import { getMap, loadMap, type MapDef } from "../content/world";
 import { chassis, MECH_SCALE, PITCH_MAX, PITCH_MIN, type ChassisDef, type HpPart, type V3 } from "../content/mechs";
 import { falloff, WEAPONS, weaponOrNull } from "../content/weapons";
-import { F_GROUPS, F_JUMP, F_RELOAD, groupBit, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type Snapshot } from "../net/protocol";
+import { F_GROUPS, F_JUMP, F_RELOAD, groupBit, type Fx, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type Snapshot } from "../net/protocol";
 import type { RoomClient } from "../net/RoomClient";
 import { quantizeCmd } from "../net/codec";
 import { createKCC, createMechCollider, createWorld, destroyPieces, initPhysics, mechCapsule, stepWorld, Q_STATIC, Q_STATIC_MECH, RAPIER, type PhysWorld } from "../sim/physics";
@@ -95,6 +95,8 @@ export class GameScene implements Scene {
   /** my own damage dealt: tracked live from hit markers so it updates the instant a shot lands, not just on a kill/roster sync */
   private myDamage = 0;
   private snaps: Snapshot[] = [];
+  /** NPC shots waiting for the render timeline to reach the tick they were fired on (the gun is drawn there then) */
+  private npcShots: { k: number; f: Extract<Fx, { 0: "n" }> }[] = [];
   private latestK = -1;
   private timeLeft = 0;
 
@@ -392,9 +394,7 @@ export class GameScene implements Scene {
     // other players' shots (and the NPCs')
     for (const f of s.fx) {
       if (f[0] === "n") {
-        const def = this.npcs.gunOf(f[2]) ?? WEAPONS[f[1]]; // the NPC's own gun (its shots may look and fly differently)
-        if (def) this.fx.spawnProjectile(`n${f[2]}.${s.k}`, [f[3], f[4], f[5]], [f[6], f[7], f[8]], def, false);
-        this.npcs.fired(f[2]);
+        this.npcShots.push({ k: s.k, f });
         continue;
       }
       const shooter = f[1];
@@ -668,6 +668,15 @@ export class GameScene implements Scene {
     const ex = a && !b && prev ? Math.min(rt - a.k, EXTRAP_MAX) / (a.k - prev.k) : 0;
     // the NPCs live on the same timeline (lag compensation rewinds them to it too)
     this.npcs.place(a?.npc, b?.npc, t);
+    // NPC shots leave the barrel as it is drawn on this timeline, then catch up with the host's shell (it flew on meanwhile)
+    for (let i = 0; i < this.npcShots.length; i++) {
+      const { k, f } = this.npcShots[i];
+      if (k > rt) continue;
+      this.npcShots.splice(i--, 1);
+      const def = this.npcs.gunOf(f[2]) ?? WEAPONS[f[1]]; // the NPC's own gun (its shots may look and fly differently)
+      if (def) this.fx.spawnProjectile(`n${f[2]}.${k}`, [f[3], f[4], f[5]], [f[6], f[7], f[8]], def, false, (rt + this.interpDelay - k) / 60);
+      this.npcs.fired(f[2]);
+    }
 
     for (const [id, r] of this.remotes) {
       const ma = a?.m.find((m) => m[0] === id);

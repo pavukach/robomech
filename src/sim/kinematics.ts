@@ -122,7 +122,15 @@ export interface HitBox {
   yaw: number;
   /** nose-up tilt about the box's own X axis, after the yaw (weapon boxes) */
   pitch?: number;
+  /** a full rotation instead of yaw and pitch (row-major 3×3, box-local → world): a tilted NPC hull and its turret */
+  rot?: number[];
   h: V3;
+}
+
+/** a world point or direction relative to the box, in its own axes */
+function boxLocal(v: V3, b: HitBox): V3 {
+  const r = b.rot!;
+  return [r[0] * v[0] + r[3] * v[1] + r[6] * v[2], r[1] * v[0] + r[4] * v[1] + r[7] * v[2], r[2] * v[0] + r[5] * v[1] + r[8] * v[2]];
 }
 
 /** a shield plate's hit box beside an arm: `out` metres outboard of the arm centre, half extents `half` */
@@ -185,7 +193,10 @@ export function rayBox(o: V3, dir: V3, b: HitBox, maxT: number): number {
   const pz = o[2] - b.cz;
   let lo: V3 = [px * c + pz * s, py, -px * s + pz * c];
   let ld: V3 = [dir[0] * c + dir[2] * s, dir[1], -dir[0] * s + dir[2] * c];
-  if (b.pitch) {
+  if (b.rot) {
+    lo = boxLocal([px, py, pz], b);
+    ld = boxLocal(dir, b);
+  } else if (b.pitch) {
     lo = pitchRotate(lo, -b.pitch);
     ld = pitchRotate(ld, -b.pitch);
   }
@@ -215,7 +226,8 @@ export function pointBoxDist(p: V3, b: HitBox): number {
   const py = p[1] - b.cy;
   const pz = p[2] - b.cz;
   let l: V3 = [px * c + pz * s, py, -px * s + pz * c];
-  if (b.pitch) l = pitchRotate(l, -b.pitch);
+  if (b.rot) l = boxLocal([px, py, pz], b);
+  else if (b.pitch) l = pitchRotate(l, -b.pitch);
   let d2 = 0;
   for (let i = 0; i < 3; i++) {
     const e = Math.max(0, Math.abs(l[i]) - b.h[i]);

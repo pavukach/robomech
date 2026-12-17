@@ -76,8 +76,9 @@ export type Fx =
   | ["h", number, number, number, number, number]
   | ["p", number, number, number, number, number, number, number, number, number, number];
 
-/** NPC: id, type index, x, y, z, yaw, hp, flags (bit 0 = still on its parachute), turret yaw (world), gun pitch (rad, up positive) */
-export type SnapNpc = [number, number, number, number, number, number, number, number, number, number];
+/** NPC: id, type index, x, y, z (the hull's base, as drawn), yaw, hp, flags (bit 0 = still on its parachute), gun yaw and
+ *  pitch (world, rad, up positive), hull tilt (nose down, left side up) */
+export type SnapNpc = [number, number, number, number, number, number, number, number, number, number, number, number];
 /** scrap pickup: id, x, y, z, kind (0 scrap, 1 a destroyed pilot's remnant) */
 export type SnapPick = [number, number, number, number, number];
 

@@ -36,6 +36,8 @@ interface Proj {
   travelled: number;
   def: WeaponDef;
   own: boolean;
+  /** seconds it is behind where it really is (drawn late, from a gun on the delayed timeline): it flies faster until caught up */
+  behind: number;
 }
 
 export type Raycaster = (o: V3, dir: V3, len: number, own: boolean) => number | null;
@@ -137,7 +139,7 @@ export class Effects {
     this.flash(p, 0xffffff, r * 0.4, 0.12, impactBright(mul));
   }
 
-  spawnProjectile(id: string, origin: V3, dir: V3, def: WeaponDef, own: boolean) {
+  spawnProjectile(id: string, origin: V3, dir: V3, def: WeaponDef, own: boolean, behind = 0) {
     if (this.projs.has(id)) return;
     let mat = this.projMats.get(def.color);
     if (!mat) {
@@ -156,6 +158,7 @@ export class Effects {
       travelled: 0,
       def,
       own,
+      behind,
     };
     mesh.position.copy(p.pos);
     this.scene.add(mesh);
@@ -177,8 +180,12 @@ export class Effects {
       }
     }
     for (const [id, p] of this.projs) {
-      p.vel.y -= p.gravity * dt;
-      const step = this.tmp.copy(p.vel).multiplyScalar(dt);
+      // catching up: up to 2.5× its time for a moment (the same path, only sooner)
+      const extra = Math.min(p.behind, dt * 1.5);
+      p.behind -= extra;
+      const pdt = dt + extra;
+      p.vel.y -= p.gravity * pdt;
+      const step = this.tmp.copy(p.vel).multiplyScalar(pdt);
       const len = step.length();
       const dir: V3 = [step.x / len, step.y / len, step.z / len];
       const hit = ray([p.pos.x, p.pos.y, p.pos.z], dir, len, p.own);

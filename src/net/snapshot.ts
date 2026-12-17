@@ -109,8 +109,8 @@ const schema = (cols: Kind[], groups: number[][]): Schema => ({ cols, groups, fu
 
 /** mech: id, x, y, z, legYaw, torsoYaw, pitch, flags, hpTorso, hpLegs, offline mask, respawn, score */
 const MECH = schema(["u16", "pos", "pos", "pos", "ang", "ang", "pit", "u8", "u16", "u16", "u8", "u8", "vu"], [[1, 2, 3], [4, 5, 6], [7], [8, 9], [10], [11], [12]]);
-/** NPC: id, type, x, y, z, yaw, hp, flags, turret yaw, gun pitch (the type is its own group: sent when the NPC is new) */
-const NPC = schema(["u16", "u8", "pos", "pos", "pos", "ang", "u16", "u8", "ang", "pit"], [[2, 3, 4, 5], [6], [7], [8, 9], [1]]);
+/** NPC: id, type, x, y, z, yaw, hp, flags, gun yaw, gun pitch, hull tilt (the type is its own group: sent when the NPC is new) */
+const NPC = schema(["u16", "u8", "pos", "pos", "pos", "ang", "u16", "u8", "ang", "pit", "pit", "pit"], [[2, 3, 4, 5, 10, 11], [6], [7], [8, 9], [1]]);
 /** pickup: id, x, y, z, kind */
 const PICK = schema(["u16", "pos", "pos", "pos", "u8"], [[1, 2, 3], [4]]);
 const TABLES = [MECH, NPC, PICK];

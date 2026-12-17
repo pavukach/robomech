@@ -1,9 +1,9 @@
-import { NPCS, RAID, npcRig, type NpcDef } from "../content/npcs";
+import { NPCS, RAID, type NpcDef } from "../content/npcs";
 import type { V3 } from "../content/mechs";
-import { RAPIER, createFlyKCC, createNpcKCC, GROUPS_NPC, npcMass, Q_NPC_MOVE } from "./physics";
+import { RAPIER, createFlyKCC, createNpcKCC, GROUPS_NPC, npcMass, Q_NPC_MOVE, Q_STATIC } from "./physics";
 import { GAME } from "../content/data";
-import { DT, normalize, pointBoxDist, rayBox, angleDiff, approachAngle, wrapAngle, dirFrom, lerpAngle, type HitBox } from "./kinematics";
-import { npcBoxes, npcTrunnion, type NpcPose } from "./npcBoxes";
+import { DT, normalize, pointBoxDist, rayBox, angleDiff, approachAngle, wrapAngle, lerpAngle, type HitBox } from "./kinematics";
+import { hullRot, npcBoxes, npcGimbal, npcMuzzle, npcWorldAim, type NpcPose } from "./npcBoxes";
 import { mods } from "./passives";
 import type { HostSim } from "./HostSim";
 import type { SnapNpc, SnapPick } from "../net/protocol";
@@ -24,8 +24,16 @@ export interface Npc {
   yaw: number;
   /** turret heading, world yaw (stays put while the hull turns under it) */
   aim: number;
-  /** gun elevation, rad, up positive */
+  /** gun elevation, rad, up positive (world: the hull's tilt is in the mount angles, `npcGimbal`) */
   pitch: number;
+  /** hull tilt (nose down, left side up), and how far the drawn hull sits above (or below) its controller box's
+   *  bottom: a ground hull rests on the terrain under it, a hover hull bobs (`settle`) */
+  tp: number;
+  tr: number;
+  dy: number;
+  /** smoothed ground velocity (the lean of hover vehicles and flyers) */
+  lvx: number;
+  lvz: number;
   hp: number;
   /** still on its parachute */
   dropping: boolean;
@@ -69,6 +77,44 @@ export interface Pickup {
   kind: 0 | 1;
 }
 
+/** where a ground hull feels the terrain: 3 across and 5 along its bottom, as fractions of its half extents */
+const GRID: [number, number][] = [];
+for (const sz of [0.92, 0.46, 0, -0.46, -0.92]) for (const sx of [0.9, 0, -0.9]) GRID.push([sx, sz]);
+
+/**
+ * How a rigid hull rests on ground sampled at hull-local (x, z) → height (null: a hole): the plane
+ * y = a + b·x + c·z that lies on or above every sample and is lowest at the centre. That is the face of the ground's
+ * upper hull under the centre of mass: it stands on its three highest supports around it, bridges holes and dips
+ * (they are below), and on a crest it balances, then tips over it as its centre passes. Of equally low ones (balanced
+ * on an edge) the one nearest its slopes now (`b0`, `c0`), so it does not rock between them. Null without three
+ * supports around the centre.
+ */
+function restPlane(s: [number, number, number | null][], b0 = 0, c0 = 0): { a: number; b: number; c: number } | null {
+  const p = s.filter((q): q is [number, number, number] => q[2] !== null);
+  let best: { a: number; b: number; c: number } | null = null;
+  for (let i = 0; i < p.length; i++)
+    for (let j = i + 1; j < p.length; j++)
+      for (let k = j + 1; k < p.length; k++) {
+        const [x1, z1, y1] = p[i];
+        const [x2, z2, y2] = p[j];
+        const [x3, z3, y3] = p[k];
+        // solve a + b x + c z = y through the three
+        const det = (x2 - x1) * (z3 - z1) - (x3 - x1) * (z2 - z1);
+        if (Math.abs(det) < 1e-6) continue;
+        // only a triangle with the centre over it holds the hull up
+        const u = (x1 * z2 - x2 * z1) / det;
+        const v = (x2 * z3 - x3 * z2) / det;
+        const w = (x3 * z1 - x1 * z3) / det;
+        if (u < -1e-9 || v < -1e-9 || w < -1e-9) continue;
+        const b = ((y2 - y1) * (z3 - z1) - (y3 - y1) * (z2 - z1)) / det;
+        const c = ((x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1)) / det;
+        const a = y1 - b * x1 - c * z1;
+        if (best && (a > best.a + 1e-3 || (a > best.a - 1e-3 && Math.hypot(b - b0, c - c0) >= Math.hypot(best.b - b0, best.c - c0)))) continue;
+        if (p.every(([x, z, y]) => a + b * x + c * z >= y - 1e-4)) best = { a, b, c };
+      }
+  return best;
+}
+
 export class Raid {
   npcs = new Map<number, Npc>();
   pickups = new Map<number, Pickup>();
@@ -91,7 +137,7 @@ export class Raid {
     for (const n of this.npcs.values()) {
       this.stepNpc(n);
       // a killed one (suicide) is gone from the map already; its history goes with it
-      n.hist.push({ tick: this.sim.tick, x: n.x, y: n.y, z: n.z, yaw: n.yaw, aim: n.aim, pitch: n.pitch });
+      n.hist.push({ tick: this.sim.tick, ...this.pose(n) });
       if (n.hist.length > HISTORY) n.hist.shift();
     }
     this.stepPickups();
@@ -171,6 +217,11 @@ export class Raid {
       yaw,
       aim: yaw,
       pitch: 0,
+      tp: 0,
+      tr: 0,
+      dy: 0,
+      lvx: 0,
+      lvz: 0,
       hp: t.hp,
       dropping: !fly,
       fireCd: 1 + Math.random() * 2,
@@ -200,11 +251,11 @@ export class Raid {
    * markers go by them); targets, cooldowns and waypoints start afresh, a pickup gets a full life.
    */
   restore(list: SnapNpc[], picks: SnapPick[]): void {
-    for (const [id, idx, x, y, z, yaw, hp, flags, aim, pitch] of list) {
+    for (const [id, idx, x, y, z, yaw, hp, flags, aim, pitch, tp, tr] of list) {
       if (!NPCS[idx]) continue;
       const n = this.spawnNpc(idx, x, z);
       this.npcs.delete(n.id);
-      Object.assign(n, { id, y, yaw, aim, pitch, hp, dropping: !!(flags & 1) });
+      Object.assign(n, { id, y, yaw, aim, pitch, tp, tr, hp, dropping: !!(flags & 1) });
       this.npcs.set(id, n);
       if (!n.dropping && !n.body) this.land(n);
       else this.place(n);
@@ -317,6 +368,7 @@ export class Raid {
       const step = go && turnErr < 1.0 ? t.speed * DT * (0.3 + 0.7 * Math.max(0, Math.cos(turnErr))) : 0;
       this.drive(n, Math.sin(n.yaw) * step, Math.cos(n.yaw) * step);
     }
+    this.settle(n);
     if (t.suicide && this.touching(n)) {
       this.detonate(n);
       return;
@@ -325,10 +377,13 @@ export class Raid {
       n.aim = n.yaw;
       return;
     }
-    // the turret tracks the target on its own (the hull may be steering elsewhere); without one it eases back forward
-    const piv = this.trunnion(n);
-    let wantAim = n.yaw;
-    let wantPitch = 0;
+    // the turret tracks the target on its own (the hull may be steering elsewhere); without one it eases back forward.
+    // Aim is a world direction; the gun's elevation limits are on its mount, so they tilt with the hull.
+    const pose = this.pose(n);
+    const rot = hullRot(pose);
+    const piv = npcMuzzle(t, pose).piv;
+    let wantAim: number;
+    let wantPitch: number;
     const tp: V3 | null = m && m.alive ? [m.st.x, m.st.y + m.chassis.dims.torsoY, m.st.z] : null;
     if (tp) {
       const dx = tp[0] - piv[0];
@@ -339,20 +394,25 @@ export class Raid {
       const drop = 0.5 * (t.def.gravity ?? 0) * (Math.hypot(flat, dy) / (t.def.projectileSpeed ?? 200)) ** 2;
       wantAim = Math.atan2(dx, dz);
       wantPitch = Math.atan2(dy + drop, flat);
-    }
+    } else ({ aim: wantAim, pitch: wantPitch } = npcWorldAim(pose, 0, 0, rot));
     const rate = t.turretTurn * DT * (tp ? 1 : 0.5);
     const lo = (t.pitch[0] * Math.PI) / 180;
     const hi = (t.pitch[1] * Math.PI) / 180;
-    n.aim = approachAngle(n.aim, wantAim, rate);
-    const pitchTo = Math.max(lo, Math.min(hi, wantPitch));
-    n.pitch += Math.max(-rate, Math.min(rate, pitchTo - n.pitch));
-    // fire when the gun is on target, from its muzzle
+    // the reachable direction nearest the wanted one: its mount pitch clamped to the limits
+    const limit = (aim: number, pitch: number) => {
+      const g = npcGimbal(pose, aim, pitch, rot);
+      return npcWorldAim(pose, g.yaw, Math.max(lo, Math.min(hi, g.pitch)), rot);
+    };
+    const to = limit(wantAim, wantPitch);
+    n.aim = approachAngle(n.aim, to.aim, rate);
+    n.pitch += Math.max(-rate, Math.min(rate, to.pitch - n.pitch));
+    // the hull tilts under the gun: keep it inside its limits
+    ({ aim: n.aim, pitch: n.pitch } = limit(n.aim, n.pitch));
+    // fire when the gun is on target (a target out of the gun's limits is never), from its muzzle
     n.fireCd -= DT;
     const aimErr = Math.max(Math.abs(angleDiff(wantAim, n.aim)), Math.abs(wantPitch - n.pitch));
     if (tp && dist <= t.range && aimErr < 0.05 && n.fireCd <= 0) {
-      const d = dirFrom(n.aim, n.pitch);
-      const gl = npcRig(t)!.gun;
-      const o: V3 = [piv[0] + d[0] * gl, piv[1] + d[1] * gl, piv[2] + d[2] * gl];
+      const { muzzle: o, dir: d } = npcMuzzle(t, this.pose(n));
       if (this.sim.los(o, tp)) {
         // a volley fires `burst` shots a `burstGap` apart, then the pause
         if (n.burstLeft <= 0) n.burstLeft = t.burst;
@@ -465,6 +525,9 @@ export class Raid {
     n.x = Math.max(-lim, Math.min(lim, n.x + mx));
     n.y += my;
     n.z = Math.max(-lim, Math.min(lim, n.z + mz));
+    const kv = Math.min(1, 4 * DT);
+    n.lvx += (mx / DT - n.lvx) * kv;
+    n.lvz += (mz / DT - n.lvz) * kv;
     if (ground ? grounded : Math.abs(my) < Math.abs(n.vy * DT) * 0.5) n.vy = 0;
     if (n.y < -100) n.y = this.sim.groundY(n.x, n.z);
     this.place(n);
@@ -500,9 +563,83 @@ export class Raid {
     this.place(n);
   }
 
-  /** the gun's pitch pivot in the world: the turret ring on the hull, then the trunnion on the turret */
-  private trunnion(n: Npc): V3 {
-    return npcTrunnion(n.type, n);
+  /** where it is drawn and hit: the hull on the ground (or bobbing over it), tilted; turret and gun */
+  private pose(n: Npc): NpcPose {
+    return { x: n.x, y: n.y + n.dy, z: n.z, yaw: n.yaw, tp: n.tp, tr: n.tr, aim: n.aim, pitch: n.pitch };
+  }
+
+  /** ground height under (x, z) looking down from `from` for `len` m; null over a hole */
+  private floor(x: number, z: number, from: number, len: number): number | null {
+    const hit = this.sim.phys.world.castRay(new RAPIER.Ray({ x, y: from, z }, { x: 0, y: -1, z: 0 }), len, true, undefined, Q_STATIC);
+    return hit ? from - hit.timeOfImpact : null;
+  }
+
+  /**
+   * The hull's attitude after it moved. A ground hull tilts to the terrain under it (pitch from front to back, roll
+   * from side to side, from its four corners; a corner over a hole takes the plane of the other three, so it bridges
+   * the hole), eased, then sits down on it: as low as it goes with no part of its bottom under the ground. Its
+   * controller box (upright, a skin over the ground) only moves it. A hover vehicle or flyer leans into its movement
+   * and bobs on its cushion. On a parachute it hangs level.
+   */
+  private settle(n: Npc): void {
+    const t = n.type;
+    const k = Math.min(1, 12 * DT);
+    if (t.move !== "ground") {
+      const s = Math.sin(n.yaw);
+      const c = Math.cos(n.yaw);
+      const fwd = n.lvx * s + n.lvz * c;
+      const side = n.lvx * c - n.lvz * s;
+      const fly = t.move === "fly";
+      const lean = fly ? 0.012 : 0.006;
+      const lim = fly ? 0.45 : 0.2;
+      n.tp += (Math.max(-lim, Math.min(lim, fwd * lean)) - n.tp) * k;
+      n.tr += (Math.max(-lim, Math.min(lim, -side * lean)) - n.tr) * k;
+      n.dy = Math.sin(this.sim.tick * DT * (fly ? 3 : 2) + n.x) * (fly ? 0.35 : 0.12);
+      return;
+    }
+    const [hx, hy, hz] = t.half;
+    const s = Math.sin(n.yaw);
+    const c = Math.cos(n.yaw);
+    const from = n.y + hy * 2 + 1;
+    const len = hy * 2 + 2 + (hx + hz) * 2;
+    // a grid under the hull, 3 across and 5 along (+x is left, +z forward), in hull units
+    const pts = GRID;
+    const h = pts.map(([sx, sz]) => {
+      const lx = sx * hx;
+      const lz = sz * hz;
+      return this.floor(n.x + c * lx + s * lz, n.z - s * lx + c * lz, from, len);
+    });
+    // in the air (off a ledge): nothing under it near the box
+    const sink = (hx + hz) * 0.7 + 0.3;
+    const air = h.every((y) => y === null || y < n.y - sink);
+    let tp = n.tp;
+    let tr = n.tr;
+    if (air) (tp = 0), (tr = 0);
+    else {
+      const rest = restPlane(pts.map(([sx, sz], i) => [sx * hx, sz * hz, h[i]]), Math.tan(n.tr), -Math.tan(n.tp));
+      if (rest) {
+        // the plane's normal is the hull's up: (−b, 1, −c) = (−sin tr, cos tr cos tp, cos tr sin tp), scaled
+        const lim = 1.2;
+        tp = Math.max(-lim, Math.min(lim, Math.atan(-rest.c)));
+        tr = Math.max(-lim, Math.min(lim, Math.asin(rest.b / Math.hypot(1, rest.b, rest.c))));
+      }
+    }
+    n.tp += (tp - n.tp) * k;
+    n.tr += (tr - n.tr) * k;
+    if (air) {
+      n.dy *= 1 - k;
+      return;
+    }
+    // the tilted bottom's height at each sample, relative to its centre; it rests on the highest support
+    const ax = Math.cos(n.tp) * Math.sin(n.tr);
+    const az = -Math.sin(n.tp);
+    let base = -Infinity;
+    pts.forEach(([sx, sz], i) => {
+      const y = h[i];
+      if (y !== null) base = Math.max(base, y - (sx * hx * ax + sz * hz * az));
+    });
+    // never sunk deeper than the tilt can explain (something not terrain holds it up: the box's height then)
+    n.dy = Math.max(-sink, Math.min(t.step ?? RAID.step, base - n.y));
   }
 
   private fire(n: Npc, o: V3, aim: V3): void {
@@ -531,7 +668,7 @@ export class Raid {
   private poseAt(n: Npc, tick: number): NpcPose {
     const h = n.hist;
     const now = this.sim.tick;
-    if (h.length === 0 || tick >= now) return n;
+    if (h.length === 0 || tick >= now) return this.pose(n);
     const t = Math.max(now - REWIND_MAX, tick);
     for (let i = h.length - 1; i > 0; i--) {
       const b = h[i];
@@ -545,10 +682,12 @@ export class Raid {
           yaw: lerpAngle(a.yaw, b.yaw, f),
           aim: lerpAngle(a.aim, b.aim, f),
           pitch: a.pitch + (b.pitch - a.pitch) * f,
+          tp: a.tp + (b.tp - a.tp) * f,
+          tr: a.tr + (b.tr - a.tr) * f,
         };
       }
     }
-    return t < h[0].tick ? h[0] : n;
+    return t < h[0].tick ? h[0] : this.pose(n);
   }
 
   /** the NPC's hit boxes at `tick` (lag compensation): hull, and for an armed one its turret and barrel (src/sim/npcBoxes.ts) */
@@ -626,7 +765,7 @@ export class Raid {
   // ------------------------------------------------------------------ snapshot
 
   snapNpcs(): SnapNpc[] {
-    return [...this.npcs.values()].map((n) => [n.id, n.idx, n.x, n.y, n.z, n.yaw, Math.ceil(n.hp), n.dropping ? 1 : 0, n.aim, n.pitch]);
+    return [...this.npcs.values()].map((n) => [n.id, n.idx, n.x, n.y + n.dy, n.z, n.yaw, Math.ceil(n.hp), n.dropping ? 1 : 0, n.aim, n.pitch, n.tp, n.tr]);
   }
 
   snapPickups(): SnapPick[] {
