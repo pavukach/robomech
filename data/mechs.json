@@ -218,7 +218,7 @@
     "ability": {
       "id": "turbo",
       "name": "Turbo",
-      "speedMul": 1.6,
+      "speedMul": 1.9,
       "reloadMul": 0.5,
       "cooldown": 2
     },
@@ -327,7 +327,7 @@
     "ability": {
       "id": "turbo",
       "name": "Turbo",
-      "speedMul": 1.6,
+      "speedMul": 1.9,
       "reloadMul": 0.5,
       "cooldown": 2
     },

@@ -79,6 +79,23 @@ export function stepRepair(st: MoveState, held: boolean, damaged: boolean, dt: n
 
 /** in the repair phase (after the charge): the host restores HP this tick */
 export const repairing = (st: MoveState): boolean => st.rep >= GAME.repair.charge;
+
+/** seconds a jump's jets show flames after takeoff (cosmetic) */
+const JUMP_JET = 0.45;
+
+/**
+ * The ability is visibly at work (docs/models.md#ability-animation): turbo switching on or off, a dash under way, a jump's
+ * takeoff. Display only; others learn it from a snapshot flag.
+ */
+export function abilityBurst(c: ChassisDef, st: MoveState): boolean {
+  const ab = c.ability;
+  if (!ab || st.jumpCd <= 0) return false;
+  if (ab.id === "turbo") return true;
+  if (ab.id === "dash") return st.jumpCd > ab.cooldown - (ab.duration ?? 0.3);
+  if (ab.id === "jump") return st.jumpCd > ab.cooldown - JUMP_JET;
+  return false;
+}
+
 /** a contact this close to vertical (|normal.y| at most this, about 70° and steeper) is a wall the ball can't climb */
 const WALL_NY = 0.35;
 

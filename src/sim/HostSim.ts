@@ -7,7 +7,7 @@ import { falloff, weaponOrNull, type WeaponDef } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
 import { F_JUMP, F_REPAIR, type Fx, type GameMode, type HitMark, type HostMsg, type InputCmd, type MatchInit, type PlayerInfo, type ScoreEntry, type SnapMech, type Snapshot } from "../net/protocol";
 import { createKCC, createMechCollider, createWorld, destroyPieces, hitPiece, mechCapsule, mechMass, npcMass, Q_MOVE, Q_STATIC, RAPIER, stepWorld, type PhysWorld } from "./physics";
-import { needsRepair, repairing, stepMove, type MoveState, type Mover } from "./movement";
+import { abilityBurst, needsRepair, repairing, stepMove, type MoveState, type Mover } from "./movement";
 import { DT, hitBoxes, lerpPose, normalize, pointBoxDist, rayBox, type Cover, type HitBox, type Pose } from "./kinematics";
 import { WeaponState, WState } from "./weaponState";
 import { barrier, mods } from "./passives";
@@ -998,7 +998,7 @@ export class HostSim {
         r3(o.st.legYaw),
         r3(o.st.torsoYaw),
         r3(o.pitch),
-        (o.alive ? 1 : 0) | (o.st.mode << 1) | (o.st.slow > 0 ? 4 : 0) | (o.mark ? 8 : 0) | (barrier(o.chassis, o.weapons, o.st.mode) ? 16 : 0) | (o.st.rep > 0 ? 32 : 0),
+        (o.alive ? 1 : 0) | (o.st.mode << 1) | (o.st.slow > 0 ? 4 : 0) | (o.mark ? 8 : 0) | (barrier(o.chassis, o.weapons, o.st.mode) ? 16 : 0) | (o.st.rep > 0 ? 32 : 0) | (abilityBurst(o.chassis, o.st) ? 64 : 0) | (repairing(o.st) ? 128 : 0),
         Math.ceil(o.hp.torso),
         Math.ceil(o.hp.legs),
         o.weapons.reduce((mask, w, i) => (w && w.hp <= 0 ? mask | (1 << i) : mask), 0),

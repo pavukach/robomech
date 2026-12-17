@@ -1,7 +1,8 @@
 /**
  * Dev-only model viewer: `npm run dev`, open /models.html. Edits to src/models/ hot-reload.
  * Query: show=mechs|weapons|npcs|pickups|<chassis id>, ids=<id,id,...> (only these weapons / NPCs), w=<n> (n-th weapon of each class on the mechs),
- * walk=1, mode=1 (rolled up / second weapon set), pitch=<rad>, yaw=<deg>, dead=1, cam=<deg> (camera orbit angle), zoom=<x>.
+ * walk=1, mode=1 (rolled up / second weapon set / sieged / turbo on), burst=1 (ability at work: jets), repair=1|2 (drones: charging,
+ * repairing), slow=1, pitch=<rad>, yaw=<deg>, dead=1, cam=<deg> (camera orbit angle), zoom=<x>.
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -24,6 +25,7 @@ const camAngle = (Number(q.get("cam") ?? 25) * Math.PI) / 180;
 const zoom = Number(q.get("zoom") ?? 1);
 const mode = Number(q.get("mode") ?? 0);
 const ids = q.get("ids")?.split(",");
+const fx = { burst: q.get("burst") === "1", repair: Number(q.get("repair") ?? 0), slow: q.get("slow") === "1" };
 const picked = <T extends { id: string }>(list: T[]) => (ids ? list.filter((x) => ids.includes(x.id)) : list);
 
 const canvas = document.getElementById("gl") as HTMLCanvasElement;
@@ -93,6 +95,7 @@ if (show === "weapons") {
     const m = new MechModel(c, loadoutFor(id), PLAYER_COLORS[i % PLAYER_COLORS.length]);
     m.root.userData.x = (i - (ids.length - 1) / 2) * 11 * K;
     m.setState(!dead);
+    m.setFx(fx);
     room.stage.add(m.root);
     mechs.push(m);
   });

@@ -12,7 +12,7 @@ import { F_GROUPS, F_JUMP, F_RELOAD, F_REPAIR, groupBit, type Fx, type HostMsg, 
 import type { RoomClient } from "../net/RoomClient";
 import { quantizeCmd } from "../net/codec";
 import { createKCC, createMechCollider, createWorld, destroyPieces, initPhysics, mechCapsule, stepWorld, Q_STATIC, Q_STATIC_MECH, RAPIER, type PhysWorld } from "../sim/physics";
-import { healthShare, needsRepair, stepMove, type MoveState, type Mover } from "../sim/movement";
+import { abilityBurst, healthShare, needsRepair, repairing, stepMove, type MoveState, type Mover } from "../sim/movement";
 import { angleDiff, dirFrom, DT, lerpAngle, lerpPose, mountMuzzle, wrapAngle, type Pose } from "../sim/kinematics";
 import { WeaponState } from "../sim/weaponState";
 import { newLock, newMissile, NO_LOCK, type LockState } from "../sim/lock";
@@ -720,6 +720,7 @@ export class GameScene implements Scene {
       r.lastPos.set(pose.x, pose.y, pose.z);
       r.model.setState(alive, st?.off ?? 0);
       r.model.setShield(alive && !!(ma[7] & 16));
+      r.model.setFx({ burst: !!(ma[7] & 64), repair: ma[7] & 128 ? 2 : ma[7] & 32 ? 1 : 0, slow: !!(ma[7] & 4) });
       // tag: torso HP (the part that kills) out of the chassis' torso HP, effects as short labels
       r.tag.set(st?.hp.torso ?? r.chassis.hp.torso, r.chassis.hp.torso, [ma[7] & 4 ? "SLOW" : "", ma[7] & 8 ? "MARK" : ""].filter(Boolean).join(" "), !!(ma[7] & 32));
       prof.time("model", () => r.model.update(pose, alive ? r.speed : 0, dt, alive && air, this.groundAt));
@@ -780,6 +781,7 @@ export class GameScene implements Scene {
     this.myLastRender.set(x, y, z);
     const pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, this.camPitch));
     this.myModel.setShield(this.alive && !!barrier(this.myChassis, this.weapons, this.st.mode));
+    this.myModel.setFx({ burst: abilityBurst(this.myChassis, this.st), repair: repairing(this.st) ? 2 : this.st.rep > 0 ? 1 : 0, slow: this.st.slow > 0 });
     this.myModel.setState(this.alive, this.weapons.reduce((mask, w, i) => (w && w.hp <= 0 ? mask | (1 << i) : mask), 0));
     this.mover.collider.setEnabled(this.alive);
     this.myModel.root.visible = this.deployed;

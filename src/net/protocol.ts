@@ -66,7 +66,7 @@ export interface InputCmd {
   rt: number; // client's render tick (for hit rewind)
 }
 
-/** snapshot mech tuple: id, x, y, z, legYaw, torsoYaw, pitch, flags (bit 0 alive, 1 ability mode, 2 slowed, 3 marked, 4 barrier up, 5 self-repairing), hpTorso, hpLegs, offline-weapons bitmask (bit = mount index), respawnIn, score */
+/** snapshot mech tuple: id, x, y, z, legYaw, torsoYaw, pitch, flags (bit 0 alive, 1 ability mode, 2 slowed, 3 marked, 4 barrier up, 5 self-repair charging or under way, 6 ability burst (turbo switching, dashing, jump takeoff), 7 self-repair under way), hpTorso, hpLegs, offline-weapons bitmask (bit = mount index), respawnIn, score */
 export type SnapMech = [number, number, number, number, number, number, number, number, number, number, number, number, number];
 
 /** fx: ["h", mechId, mountIdx, ex, ey, ez] hitscan tracer to end point

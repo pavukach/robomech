@@ -8,8 +8,10 @@ import { weaponOrNull, type WeaponDef } from "../content/weapons";
 import type { Loadout } from "../content/loadout";
 import { coverFrontZ, weaponPlace, type Cover, type Pose } from "../sim/kinematics";
 import { Parts, type Mat } from "../models/kit";
-import { hipJoints, legLengths, MECH_MODELS, type MechSpec } from "../models/mechs";
+import { hipJoints, legLengths, MECH_MODELS, type Jet, type MechSpec } from "../models/mechs";
+import type { V3 } from "../models/kit";
 import { modelScale, SHIELD_CENTRE, WEAPON_MODELS } from "../models/weapons";
+import { RepairDrones } from "./Drones";
 
 export type Built = [Mat, THREE.BufferGeometry][];
 
@@ -29,6 +31,8 @@ interface ChassisGeo {
   foot: [Built, Built];
   arm: [Built, Built] | null;
   base: Built | null;
+  jets: Jet[];
+  deploy: { built: Built; dir: V3; low: number }[];
 }
 
 const chassisCache = new Map<string, ChassisGeo>();
@@ -61,6 +65,8 @@ function chassisGeo(c: ChassisDef): ChassisGeo {
     foot: sides(make((p) => spec.foot(p, c))),
     arm: larm ? sides(make((p) => spec.arm(p, c, larm))) : null,
     base: spec.base ? make((p) => spec.base!(p, c)).build() : null,
+    jets: spec.jets?.(c) ?? [],
+    deploy: (spec.deploy?.(c) ?? []).map((d) => ({ built: make((p) => d.build(p)).build(), dir: d.dir, low: d.low })),
   };
   chassisCache.set(c.id, g);
   return g;
@@ -81,6 +87,24 @@ function weaponGeo(def: WeaponDef): Built {
 /** seconds a swapped weapon takes to move between out and stowed */
 const STOW_TIME = 0.4;
 
+/** a flame: a cone from the nozzle mouth (wide, z = 0) to its tip (z = 1); drawn additive, inner core inside */
+const FLAME = new THREE.CylinderGeometry(0.15, 1, 1, 8, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+/** cold → hot nozzle glow */
+const HEAT_LOW = new THREE.Color(0x7a1400);
+const HEAT_HIGH = new THREE.Color(0xffa040);
+/** IC-S slow: a frosty tint on the body */
+const FROST = 0x4f9cff;
+
+/** ability and status effects a model shows besides its pose (see MechModel.setFx) */
+export interface MechFx {
+  /** the ability is at work (abilityBurst): turbo switching, dashing, jump takeoff */
+  burst: boolean;
+  /** self-repair: 0 off, 1 charging, 2 repairing */
+  repair: number;
+  slow: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Materials
 // ---------------------------------------------------------------------------
@@ -98,6 +122,8 @@ export class Palette {
     roughness: 0.25,
     flatShading: true,
   });
+  /** nozzle mouths: black when cold; MechModel heats them (emissive) with the ability */
+  jet = new THREE.MeshStandardMaterial({ color: 0x141518, emissive: 0xffa040, emissiveIntensity: 0, metalness: 0.6, roughness: 0.4, flatShading: true });
   private glows = new Map<number, THREE.MeshStandardMaterial>();
 
   constructor(body: number, accent: number) {
@@ -122,7 +148,7 @@ export class Palette {
   }
 
   all() {
-    return [this.body, this.dark, this.metal, this.accent, this.glass, ...this.glows.values()];
+    return [this.body, this.dark, this.metal, this.accent, this.glass, this.jet, ...this.glows.values()];
   }
 
   dispose() {
@@ -258,6 +284,19 @@ export class MechModel {
   private lastGroup = 1;
   /** round robin: which planted foot re-checks its ground this frame */
   private check = 0;
+  // ---- ability and status effects (docs/models.md#ability-animation)
+  private fx: MechFx = { burst: false, repair: 0, slow: false };
+  /** flames at the jets (torso bone), unit size: scaled by the nozzle radius and the flame length */
+  private flames: { node: THREE.Group; r: number }[] = [];
+  private flameMat = new THREE.MeshBasicMaterial({ color: 0xff5a14, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  private coreMat = new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  /** nozzle heat 0..1 and flame strength 0..1 */
+  private heat = 0;
+  private thrust = 0;
+  /** parts that deploy with the ability mode (hip bone) and how far deployed they are, 0..1 */
+  private deploys: { node: THREE.Group; dir: V3; low: number }[] = [];
+  private deployT = 0;
+  private drones: RepairDrones | null = null;
 
   constructor(realChassis: ChassisDef, loadout: Loadout, accent: number) {
     this.c = realChassis;
@@ -326,6 +365,25 @@ export class MechModel {
     this.bubble.visible = false;
     this.root.add(this.bubble);
 
+    // ---- jet flames, and parts that deploy with the ability
+    for (const j of g.jets) {
+      const node = new THREE.Group();
+      node.position.set(...j.at);
+      node.quaternion.setFromUnitVectors(Z_AXIS, _v.set(...j.dir));
+      const core = new THREE.Mesh(FLAME, this.coreMat);
+      core.scale.set(0.45, 0.45, 0.55);
+      node.add(new THREE.Mesh(FLAME, this.flameMat), core);
+      node.visible = false;
+      this.torso.add(node);
+      this.flames.push({ node, r: j.r });
+    }
+    for (const d of g.deploy) {
+      const node = new THREE.Group();
+      meshes(node, d.built, pal);
+      this.hips.add(node);
+      this.deploys.push({ node, dir: d.dir, low: d.low });
+    }
+
     // ---- weapons
     c.mounts.forEach((mount, i) => {
       const node = new THREE.Group();
@@ -354,6 +412,71 @@ export class MechModel {
 
   setShield(on: boolean) {
     this.bubble.visible = on;
+  }
+
+  /** ability and status effects, applied in `update` */
+  setFx(fx: MechFx) {
+    this.fx = fx;
+  }
+
+  /**
+   * Cosmetic ability and status effects (docs/models.md#ability-animation): jets heat up and blow flames (turbo,
+   * jump, dash), deploying parts slide out (siege), repair drones, a frosty tint while slowed.
+   */
+  private effects(pose: Pose, speed: number, dt: number) {
+    const ab = this.c.ability;
+    const on = (pose.mode ?? 0) === 1 && !this.dead;
+    const burst = this.fx.burst && !this.dead;
+    let heatTo = 0;
+    let thrustTo = 0;
+    let heatRate = 1.2;
+    if (ab?.id === "turbo") {
+      // the windup heats the nozzles from black over the whole switch (it is the cooldown), the switch-off cools them
+      heatTo = burst ? (on ? 0 : 1) : on ? 1 : 0;
+      heatRate = 1 / Math.max(0.1, ab.cooldown);
+      // sputtering as they get hot, then a steady burn that roars with speed
+      thrustTo = burst ? Math.max(0, (this.heat - 0.6) / 0.4) * 0.35 : on ? 0.45 + 0.55 * Math.min(1, Math.abs(speed) / (this.c.speed * (ab.speedMul ?? 1))) : 0;
+    } else if (ab?.id === "jump" || ab?.id === "dash") {
+      thrustTo = burst ? 1 : 0;
+      heatTo = thrustTo;
+      heatRate = burst ? 6 : 0.7;
+    }
+    if (this.dead) heatRate = 2;
+    this.heat += Math.sign(heatTo - this.heat) * Math.min(Math.abs(heatTo - this.heat), heatRate * dt);
+    this.thrust += (thrustTo - this.thrust) * Math.min(1, dt * (thrustTo > this.thrust ? 14 : 5));
+    this.pal.jet.emissiveIntensity = this.heat * 2.2;
+    this.pal.jet.emissive.copy(HEAT_LOW).lerp(HEAT_HIGH, this.heat);
+    const show = this.thrust > 0.02;
+    this.flameMat.opacity = Math.min(1, this.thrust * 1.6) * (0.45 + Math.random() * 0.2);
+    this.coreMat.opacity = Math.min(1, this.thrust * 1.6) * 0.7;
+    for (const f of this.flames) {
+      f.node.visible = show;
+      if (!show) continue;
+      const len = f.r * (1.5 + 4.5 * this.thrust) * (0.85 + Math.random() * 0.3);
+      f.node.scale.set(f.r * 0.9, f.r * 0.9, len);
+    }
+
+    // siege: the jacks slide out until their pads reach the ground under the hips
+    if (this.deploys.length) {
+      const want = ab?.id === "siege" && on ? 1 : 0;
+      this.deployT = this.posed ? clamp(this.deployT + Math.sign(want - this.deployT) * (dt / (STOW_TIME * 1.5)), 0, 1) : want;
+      const k = this.deployT * this.deployT * (3 - 2 * this.deployT);
+      for (const d of this.deploys) {
+        const slide = k * Math.max(0, (d.low + this.hips.position.y) / Math.max(0.2, -d.dir[1]));
+        d.node.position.set(d.dir[0] * slide, d.dir[1] * slide, d.dir[2] * slide);
+      }
+    }
+
+    // self-repair drones live in the world, beside the mech
+    const rep = this.dead ? 0 : this.fx.repair;
+    if (rep && !this.drones) this.drones = new RepairDrones(this.c);
+    if (this.drones) {
+      if (this.root.parent && this.drones.group.parent !== this.root.parent) this.root.parent.add(this.drones.group);
+      this.drones.update(dt, this.root.visible ? rep : 0, pose.x, pose.y, pose.z);
+    }
+
+    this.pal.body.emissive.setHex(this.fx.slow && !this.dead ? FROST : 0);
+    this.pal.body.emissiveIntensity = 0.3;
   }
 
   // ---- stepping on real ground (spec: docs/models.md#animation)
@@ -682,6 +805,7 @@ export class MechModel {
     // standing, the base cancels the torso's turn; rolled, it spins with the rest of the ball
     _q2.setFromAxisAngle(Y_AXIS, -this.torso.rotation.y);
     this.base.quaternion.copy(rolls ? _q2.slerp(this.shell.quaternion, rt) : _q2);
+    this.effects(pose, speed, dt);
   }
 
   /** `offline`: bitmask of destroyed weapons (bit = mount index); their models disappear (applied in `update`) */
@@ -702,6 +826,9 @@ export class MechModel {
     this.pal.dispose();
     this.bubble.geometry.dispose();
     (this.bubble.material as THREE.Material).dispose();
+    this.flameMat.dispose();
+    this.coreMat.dispose();
+    this.drones?.dispose();
   }
 }
 

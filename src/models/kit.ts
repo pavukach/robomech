@@ -16,6 +16,7 @@ export type Mat =
   | "metal" // bare metal: barrels, pistons
   | "accent" // player / team colour
   | "glass" // cockpit glass
+  | "jet" // nozzle mouths: dark when cold, glowing as the ability heats them
   | "glow"; // weapon colour, emissive
 
 export interface Place {

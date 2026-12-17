@@ -46,6 +46,33 @@ export interface MechSpec {
   base?(p: Parts, c: ChassisDef): void;
   /** left arm: origin at the arm's hardpoint, which is also the pitch pivot. The right arm is the mirror. */
   arm(p: Parts, c: ChassisDef, m: MountDef): void;
+  /** nozzle mouths on the torso bone, where the ability's flames come out (jump, dash, turbo) */
+  jets?(c: ChassisDef): Jet[];
+  /** hip-bone parts that slide out along `dir` while the ability mode is on, until their lowest point
+   *  (`low`, hip-bone y when folded) reaches the ground (Fortress's stabiliser jacks in Siege) */
+  deploy?(c: ChassisDef): Deploy[];
+}
+
+export interface Jet {
+  at: V3;
+  /** unit direction the flame blows */
+  dir: V3;
+  r: number;
+}
+
+export interface Deploy {
+  build(p: Parts): void;
+  dir: V3;
+  low: number;
+}
+
+/** a nozzle drawn as a rod from `a` to its mouth `b`: the jet at the mouth, blowing along a → b (and its mirror) */
+function nozzle(a: V3, b: V3, r: number, mirror = false): Jet[] {
+  const d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const l = Math.hypot(...d);
+  const dir: V3 = [d[0] / l, d[1] / l, d[2] / l];
+  const j: Jet = { at: b, dir, r };
+  return mirror ? [j, { at: [-b[0], b[1], b[2]], dir: [-dir[0], dir[1], dir[2]], r }] : [j];
 }
 
 /** the hip joints of a chassis' left legs */
@@ -128,6 +155,8 @@ const wisp: MechSpec = {
     p.block("dark", [0.13, 0.14, 0.4], { at: [0, -0.28, -0.26], taper: [0.7, 0.5], shift: [0, 0.1], bevel: 0.03 });
   },
 
+  jets: () => nozzle([0.32, -0.35, -1.02], [0.32, -0.77, -1.05], 0.15, true),
+
   torso(p, c) {
     // core pod and the sloped cockpit nose
     const core = { at: [0, 0.05, -0.15] as V3, taper: [0.85, 0.8] as [number, number], bevel: 0.15 };
@@ -142,7 +171,7 @@ const wisp: MechSpec = {
     p.block("dark", [1.1, 1.0, 0.35], { at: [0, 0.05, -1.0], taper: [0.9, 0.8], bevel: 0.08 });
     for (const s of [1, -1]) {
       p.rod("metal", 0.17, [s * 0.32, -0.35, -1.02], [s * 0.32, -0.75, -1.05], { sides: 8, r2: 0.22 });
-      p.rod("glass", 0.15, [s * 0.32, -0.72, -1.05], [s * 0.32, -0.77, -1.05], { sides: 8 });
+      p.rod("jet", 0.15, [s * 0.32, -0.72, -1.05], [s * 0.32, -0.77, -1.05], { sides: 8 });
     }
     p.rod("dark", 0.03, [0.55, 0.6, -0.6], [0.65, 1.5, -0.75], { sides: 4 });
     // shoulders
@@ -266,6 +295,8 @@ const ferret: MechSpec = {
     p.block("dark", [0.12, 0.12, 0.35], { at: [0, -0.22, -0.38], taper: [0.6, 0.5], bevel: 0.02 });
   },
 
+  jets: () => nozzle([0.45, -0.05, -0.8], [0.45, -0.21, -1.36], 0.33, true),
+
   torso(p, c) {
     // hammerhead: low, widest at the front
     p.hull("body", [
@@ -284,7 +315,7 @@ const ferret: MechSpec = {
     // dash boosters: two big nozzles at the back, angled down
     for (const s of [1, -1]) {
       p.rod("dark", 0.28, [s * 0.45, -0.05, -0.8], [s * 0.45, -0.2, -1.32], { sides: 8, r2: 0.36 });
-      p.rod("glass", 0.33, [s * 0.45, -0.2, -1.31], [s * 0.45, -0.21, -1.36], { sides: 8 });
+      p.rod("jet", 0.33, [s * 0.45, -0.2, -1.31], [s * 0.45, -0.21, -1.36], { sides: 8 });
     }
     p.rod("dark", 0.025, [0.4, 0.45, -0.5], [0.55, 1.0, -0.75], { sides: 4, mirror: true });
     p.rod("dark", 0.17, [0.75, -0.05, -0.1], [c.dims.armX - 0.3, -0.05, -0.1], { sides: 8, mirror: true });
@@ -495,6 +526,8 @@ const ibex: MechSpec = {
     p.block("dark", [0.2, 0.14, 0.25], { at: [0, -0.33, -0.25], taper: [0.7, 0.6], bevel: 0.03 });
   },
 
+  jets: () => nozzle([0.5, -0.45, -1.15], [0.61, -0.93, -1.37], 0.27, true),
+
   torso(p, c) {
     const d = c.dims;
     p.block("dark", [1.3, 0.6, 1.0], { at: [0, -0.8, -0.1], bevel: 0.1 });
@@ -513,7 +546,7 @@ const ibex: MechSpec = {
     for (const s of [1, -1]) {
       p.rod("metal", 0.17, [s * 0.5, -0.55, -1.05], [s * 0.5, 1.0, -1.1], { sides: 8 });
       p.rod("dark", 0.24, [s * 0.5, -0.45, -1.15], [s * 0.6, -0.9, -1.35], { sides: 8, r2: 0.3 });
-      p.rod("glass", 0.27, [s * 0.6, -0.88, -1.34], [s * 0.61, -0.93, -1.37], { sides: 8 });
+      p.rod("jet", 0.27, [s * 0.6, -0.88, -1.34], [s * 0.61, -0.93, -1.37], { sides: 8 });
     }
     // shoulder drums
     p.rod("body", 0.42, [1.0, 0.4, -0.1], [d.armX - 0.35, 0.4, -0.1], { sides: 6, mirror: true });
@@ -641,7 +674,7 @@ const goliath: MechSpec = {
     p.block("dark", [0.7, len * 0.5, 0.2], { at: [0, -len * 0.55, 0.43], bevel: 0.05 });
     // calf thruster
     p.rod("dark", 0.2, [0, -len * 0.25, -0.4], [0, -len * 0.5, -0.6], { sides: 8, r2: 0.26 });
-    p.rod("glass", 0.23, [0, -len * 0.49, -0.59], [0, -len * 0.52, -0.62], { sides: 8 });
+    p.rod("jet", 0.23, [0, -len * 0.49, -0.59], [0, -len * 0.52, -0.62], { sides: 8 });
     p.rod("dark", 0.26, [-0.36, -len, 0], [0.36, -len, 0], { sides: 8 });
   },
 
@@ -651,6 +684,8 @@ const goliath: MechSpec = {
     p.block("dark", [0.5, 0.25, 0.4], { at: [0.33, -0.375, 1.25], taper: [1, 0.5], shift: [0, -0.1], bevel: 0.04, mirror: true });
     p.block("dark", [0.8, 0.3, 0.4], { at: [0, -0.35, -0.85], taper: [0.9, 0.6], bevel: 0.05 });
   },
+
+  jets: () => nozzle([0.72, 0.15, -1.95], [0.72, -0.27, -2.43], 0.47, true),
 
   torso(p, c) {
     const d = c.dims;
@@ -668,7 +703,7 @@ const goliath: MechSpec = {
     p.block("dark", [2.6, 1.6, 0.5], { at: [0, 0.35, -1.85], taper: [0.9, 0.85], bevel: 0.08 });
     for (const s of [1, -1]) {
       p.rod("dark", 0.42, [s * 0.72, 0.15, -1.95], [s * 0.72, -0.25, -2.4], { sides: 8, r2: 0.52 });
-      p.rod("glass", 0.47, [s * 0.72, -0.23, -2.38], [s * 0.72, -0.27, -2.43], { sides: 8 });
+      p.rod("jet", 0.47, [s * 0.72, -0.23, -2.38], [s * 0.72, -0.27, -2.43], { sides: 8 });
       p.block("metal", [0.5, 0.08, 0.1], { at: [s * 0.72, 0.85, -2.12] });
       p.block("metal", [0.5, 0.08, 0.1], { at: [s * 0.72, 1.0, -2.1] });
     }
@@ -714,6 +749,8 @@ const goliathL: MechSpec = {
     p.rod("dark", 0.26, [-0.36, -len, 0], [0.36, -len, 0], { sides: 8 });
   },
 
+  jets: () => [...nozzle([0, 0.25, -1.85], [0, -0.22, -2.38], 0.6), ...nozzle([0.95, 0.5, -1.85], [0.95, 0.24, -2.17], 0.25, true)],
+
   torso(p, c) {
     const d = c.dims;
     p.block("dark", [2.4, 0.9, 2.0], { at: [0, -1.0, -0.1], bevel: 0.15 });
@@ -734,9 +771,9 @@ const goliathL: MechSpec = {
     // turbo: one big central booster, two small ones
     p.block("dark", [2.4, 1.4, 0.4], { at: [0, 0.3, -1.7], taper: [0.9, 0.85], bevel: 0.08 });
     p.rod("dark", 0.55, [0, 0.25, -1.85], [0, -0.2, -2.35], { sides: 8, r2: 0.65 });
-    p.rod("glass", 0.6, [0, -0.18, -2.33], [0, -0.22, -2.38], { sides: 8 });
+    p.rod("jet", 0.6, [0, -0.18, -2.33], [0, -0.22, -2.38], { sides: 8 });
     p.rod("dark", 0.22, [0.95, 0.5, -1.85], [0.95, 0.25, -2.15], { sides: 8, r2: 0.28, mirror: true });
-    p.rod("glass", 0.25, [0.95, 0.26, -2.14], [0.95, 0.24, -2.17], { sides: 8, mirror: true });
+    p.rod("jet", 0.25, [0.95, 0.26, -2.14], [0.95, 0.24, -2.17], { sides: 8, mirror: true });
     // shoulders: a thinner joint out to the slim arms
     p.rod("dark", 0.32, [1.8, 0.4, -0.1], [d.armX - 0.3, 0.4, -0.1], { sides: 8, mirror: true });
     pylons(p, c, 1.4, 0.24);
@@ -829,6 +866,16 @@ const bulwark: MechSpec = {
   },
 };
 
+/** a Fortress stabiliser jack on the left (`s`: +1 front, -1 back): cylinder base, cylinder end, pad (folded) */
+function fortressJack(c: ChassisDef, s: number): [V3, V3, V3] {
+  const x = c.dims.legX;
+  return [
+    [x + 0.75, -0.3, s * 0.6],
+    [x + 1.25, -1.5, s * 1.15],
+    [x + 1.5, -2.45, s * 1.45],
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // FORTRESS: heavy, Siege. Low wide hull with a vertical front plate, a turret ring and housing
 // for the top gun, ammo bins with a feed chute behind, stabiliser jacks folded at the hips,
@@ -840,16 +887,33 @@ const fortress: MechSpec = {
   hips(p, c) {
     const x = c.dims.legX;
     p.block("dark", [x * 2 - 0.4, 0.8, 1.4], { at: [0, 0, 0], bevel: 0.15 });
-    // stabiliser jacks: housing, cylinder, ram, pad, front and back
+    // stabiliser jacks: housing and cylinder, front and back (the ram and pad deploy, see `deploy`)
     p.block("body", [0.45, 0.7, 1.7], { at: [x + 0.65, -0.15, 0], bevel: 0.06, mirror: true });
     for (const s of [1, -1]) {
-      const a: V3 = [x + 0.75, -0.3, s * 0.6];
-      const b: V3 = [x + 1.25, -1.5, s * 1.15];
-      const e: V3 = [x + 1.5, -2.45, s * 1.45];
+      const [a, b] = fortressJack(c, s);
       p.rod("dark", 0.2, a, b, { sides: 6, mirror: true });
-      p.rod("metal", 0.11, b, e, { mirror: true });
-      p.block("dark", [0.6, 0.18, 0.6], { at: [e[0] + 0.05, e[1] - 0.08, e[2]], bevel: 0.04, mirror: true });
     }
+  },
+
+  // Siege: the rams slide out of the jack cylinders and plant their pads on the ground
+  deploy(c) {
+    return [1, -1].flatMap((s) =>
+      [1, -1].map((side) => {
+        const [, b, e] = fortressJack(c, s).map(([x, y, z]): V3 => [side * x, y, z]);
+        const l = Math.hypot(e[0] - b[0], e[1] - b[1], e[2] - b[2]);
+        const dir: V3 = [(e[0] - b[0]) / l, (e[1] - b[1]) / l, (e[2] - b[2]) / l];
+        // the ram starts well inside the cylinder so it never leaves a gap while sliding out
+        const r0: V3 = [b[0] - dir[0] * 1.2, b[1] - dir[1] * 1.2, b[2] - dir[2] * 1.2];
+        return {
+          dir,
+          low: e[1] - 0.17,
+          build: (p: Parts) => {
+            p.rod("metal", 0.11, r0, e);
+            p.block("dark", [0.6, 0.18, 0.6], { at: [e[0] + side * 0.05, e[1] - 0.08, e[2]], bevel: 0.04 });
+          },
+        };
+      }),
+    );
   },
 
   thigh(p, len) {

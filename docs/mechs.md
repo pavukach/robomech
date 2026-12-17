@@ -36,6 +36,8 @@ An ability is bound to **Space** and shares one cooldown (`ability.cooldown` in 
 | **Siege** | Toggle. The mech can't move (`speedMul` 0) and weapons reload faster (`reloadMul`). Legs and torso still turn. |
 | **Turbo** | Toggle with a windup. Pressing it makes the mech **stand still for the cooldown** (2 s), after which turbo is on: faster (`speedMul`) but reloading slower (`reloadMul`). Pressing again stands it still for the same time before turbo ends. Reload stays slow during that switch-off. |
 
+Every ability shows on the model, including the ones that only change numbers (turbo's jets heat up and burn, siege plants jacks): [models.md](models.md#ability-animation).
+
 Bots use jump, dash, roll and swap (not guard, siege or turbo): jump and dash to get unstuck, dash around a target, roll while travelling and unroll to fight, swap to the long set beyond about 130 m and back inside 90 m.
 
 ## Hardpoints
