@@ -25,7 +25,7 @@
 | `docs/combat.md` | `src/sim/HostSim.ts`, `src/sim/shots.ts` (`weaponAim`), `src/scenes/GameScene.ts` |
 | `docs/destruction.md` | `scripts/bake/*`, `src/content/maps.ts`, `src/content/mapfile.ts`, `src/content/relief.ts`, `src/content/world.ts`, `src/sim/physics.ts`, destruction in `src/sim/HostSim.ts`, `src/render/MapRender.ts`, `src/render/Debris.ts`, `data/destruction.json` |
 | `docs/netcode.md` | `src/net/*`, `src/content/rooms.ts`, `src/core/session.ts`, lag compensation in `HostSim.ts` |
-| `docs/ui-design.md` | `src/game/Hud.ts`, `src/style.css`, `src/ui/*`, `src/core/profiler.ts` |
+| `docs/ui-design.md` | `src/game/Hud.ts`, `src/style.css`, `src/ui/*` (compare page: `src/ui/ComparePage.ts`), `src/core/profiler.ts` |
 
 Changing the wire format means changing `src/net/protocol.ts` and `src/net/codec.ts` together, and the Wire format section of `docs/netcode.md`.
 

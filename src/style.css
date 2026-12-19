@@ -2185,3 +2185,203 @@ html[data-touch] .end-panel {
   justify-content: space-between;
   margin-top: 12px;
 }
+
+/* ----------------------------------------------------------------- compare page (/compare/weapons, /compare/mechs) */
+
+#ui.compare {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px;
+  overflow: hidden;
+}
+.cmp-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.cmp-bar .label {
+  margin-right: 10px;
+}
+.cmp-tab {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--text-2);
+  text-decoration: none;
+  padding: 5px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+}
+.cmp-tab.on {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+.cmp-form,
+.cmp-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+.cmp-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmp-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cmp-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--text);
+  background: var(--hull-2);
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.cmp-opt:hover:not(:disabled) {
+  background: var(--hull-3);
+}
+.cmp-opt:disabled {
+  color: var(--text-2);
+  cursor: default;
+  opacity: 0.5;
+}
+.cmp-type {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-2);
+}
+.cmp-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--steel);
+  flex: none;
+}
+.cmp-dot.cls-light {
+  background: var(--cls-light);
+}
+.cmp-dot.cls-medium {
+  background: var(--cls-medium);
+}
+.cmp-dot.cls-heavy {
+  background: var(--cls-heavy);
+}
+.cmp-empty {
+  color: var(--text-2);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  padding: 10px 0;
+}
+.cmp-x {
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  padding: 0 8px 0 0;
+  cursor: pointer;
+}
+.cmp-x:hover {
+  color: var(--red);
+}
+.cmp-scroll {
+  overflow: auto;
+  min-height: 0;
+}
+.cmp-table {
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.cmp-table th,
+.cmp-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--edge);
+  text-align: right;
+  white-space: nowrap;
+}
+.cmp-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--hull-1);
+  font-family: var(--font-label);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+.cmp-table thead th:hover,
+.cmp-table thead th.sorted {
+  color: var(--amber);
+}
+.cmp-table th.name {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--hull-1);
+  text-align: left;
+  font-family: var(--font-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+  cursor: pointer;
+}
+.cmp-table th.name .cmp-dot {
+  display: inline-block;
+  margin-right: 8px;
+}
+.cmp-table thead th:first-child {
+  text-align: left;
+  left: 0;
+  z-index: 2;
+}
+.cmp-table tr.ref th.name {
+  color: var(--amber);
+}
+.cmp-ref {
+  margin-left: 8px;
+  font-size: 10px;
+  color: var(--amber);
+}
+.cmp-table td.none {
+  color: var(--text-2);
+}
+.cmp-table td.good {
+  background: rgba(143, 179, 90, var(--k));
+  color: #c9e29c;
+}
+.cmp-table td.bad {
+  background: rgba(196, 80, 59, var(--k));
+  color: #f0a496;
+}
+.cmp-table td small {
+  margin-left: 6px;
+  font-size: 10px;
+  opacity: 0.8;
+}
+@media (max-width: 800px) {
+  #ui.compare {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    overflow: auto;
+  }
+}

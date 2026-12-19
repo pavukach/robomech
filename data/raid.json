@@ -14,7 +14,7 @@
   "hoverSpring": 8,
   "hoverDamp": 4,
   "playerKill": 300,
-  "playerRemnant": 60,
+  "playerRemnant": 150,
   "pickupRadius": 9,
   "healShare": 0.3,
   "pickupLife": 40

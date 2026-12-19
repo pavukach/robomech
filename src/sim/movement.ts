@@ -17,8 +17,8 @@ export interface MoveState {
   jumpCd: number;
   /** seconds of slow left (IC-S): speed is multiplied by GAME.slowMul */
   slow: number;
-  /** self-repair: seconds since the key went down (0 = off). Charging up to GAME.repair.charge while the key is held
-   *  (let go: back to 0), then it repairs on its own until everything is full (at most charge + time). The host sets it to 0 on a hit. */
+  /** self-repair: seconds since the key was pressed (0 = off). Charging up to GAME.repair.charge, then it repairs on its own until
+   *  everything is full (at most charge + time). Another press, a hit taken or a shot fired sets it to 0 (the host and the prediction both). */
   rep: number;
   /** ability mode: 1 = rolled up (roll), second weapon set (swap), shield forward, sieged, turbo on */
   mode: number;
@@ -34,7 +34,7 @@ export interface MoveInput {
   mz: number;
   y: number; // camera yaw
   jump: boolean;
-  /** the repair key is held */
+  /** the repair key was pressed this tick: starts a self-repair, or cancels one under way */
   repair: boolean;
   /** something is damaged (`needsRepair`): without it a repair neither charges nor goes on */
   damaged: boolean;
@@ -66,14 +66,13 @@ export function healthShare(c: ChassisDef, hp: Record<HpPart, number>, weapons: 
 }
 
 /**
- * self-repair progress (docs/combat.md#repair): charging while held, then repairing on its own until everything is full.
+ * self-repair progress (docs/combat.md#repair): a press starts the charge (another cancels), then it repairs on its own until everything is full.
  * Nothing damaged: no charge, and a repair under way ends.
  */
-export function stepRepair(st: MoveState, held: boolean, damaged: boolean, dt: number): void {
+export function stepRepair(st: MoveState, toggle: boolean, damaged: boolean, dt: number): void {
   const { charge, time } = GAME.repair;
-  if (!damaged) st.rep = 0;
-  else if (st.rep < charge) st.rep = held ? st.rep + dt : 0;
-  else st.rep += dt;
+  if (!damaged || (toggle && st.rep > 0)) st.rep = 0;
+  else if (toggle || st.rep > 0) st.rep += dt;
   if (st.rep >= charge + time) st.rep = 0;
 }
 

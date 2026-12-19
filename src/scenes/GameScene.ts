@@ -548,7 +548,7 @@ export class GameScene implements Scene {
     stepMove(this.mover, this.st, { mx: cmd.mx, mz: cmd.mz, y: cmd.y, jump: (cmd.f & F_JUMP) !== 0, repair: (cmd.f & F_REPAIR) !== 0, damaged }, !!hp && hp.legs <= 0, DT, mods(this.myChassis, this.weapons, this.st.mode));
     const pose: Pose = { x: this.st.x, y: this.st.y, z: this.st.z, legYaw: this.st.legYaw, torsoYaw: this.st.torsoYaw, pitch: cmd.p, mode: this.st.mode };
     this.shots.length = 0;
-    stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, pose, cmd, this.me, DT, withFx ? this.shots : null, this.st.mode, this.st.rep > 0, this.lock);
+    if (stepWeapons(this.myChassis, this.myInfo.loadout, this.weapons, pose, cmd, this.me, DT, withFx ? this.shots : null, this.st.mode, this.st.rep > 0, this.lock)) this.st.rep = 0;
     if (!withFx) return;
     for (const s of this.shots) {
       if (s.def.kind === "hitscan") {
@@ -585,7 +585,7 @@ export class GameScene implements Scene {
     const fire = ((btn & activeBtn ? groupBit(this.activeGroup) : 0) | (btn & allBtn ? F_GROUPS : 0)) & F_GROUPS;
     const jump = this.input.consumeJump() ? F_JUMP : 0;
     const reload = this.input.consumeReload();
-    const repair = this.input.repairHeld() && !this.ended ? F_REPAIR : 0;
+    const repair = this.input.consumeRepair() && !this.ended ? F_REPAIR : 0;
     // quantized exactly like the wire, so prediction matches what the host simulates
     const cmd: InputCmd = quantizeCmd({
       s: this.seq++,
@@ -986,7 +986,7 @@ export class GameScene implements Scene {
             ["LMB / RMB", settings.swapFire ? "Fire active group / all" : "Fire all / active group"],
             ["1–5", "Select active group"],
             ["R", "Reload"],
-            ["H (hold)", "Repair"],
+            ["H", "Repair"],
             ...(this.myChassis?.ability ? [["Space", this.myChassis.ability.name]] : []),
             ["Tab", "Scores"],
             ["Esc", "Menu"],

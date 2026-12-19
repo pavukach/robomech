@@ -7,7 +7,7 @@ Raid is the only mode for now. Free-for-all and team deathmatch are still in the
 ## Rules
 
 - **Everyone for themselves, against the machines.** NPCs spawn and hunt the pilots. The pilot with the most **score** when the time runs out (5 minutes) wins. There is no score limit.
-- **Score comes from:** killing an NPC (its own value), killing another pilot (worth as much as the boss, `playerKill`), and picking up a **remnant**.
+- **Score comes from:** killing an NPC (its own value), killing another pilot (worth as much as the boss, `playerKill`), and picking up a **remnant** (`playerRemnant`, so a pilot kill and its remnant are worth 300 + 150).
 - A destroyed pilot leaves a **remnant** worth score. Anyone drives over it to take it. It expires after a while, so fights near it are a decision. NPCs leave no scrap.
 - An **engineer** leaves a **repair pack** (a green crate with white crosses, [models.md](models.md#pickups)) where it dies: whoever drives over it gets a share of every part back, torso, legs and weapons, the way a self-repair does ([combat.md](combat.md#repair)): a destroyed weapon (or legs) comes back online with that share.
 - Pilots can be killed by NPCs as well as each other; a pilot killed by an NPC pays nobody except through the remnant on the ground.

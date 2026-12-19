@@ -370,7 +370,8 @@ export class HostSim {
     m.pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, Number(cmd.p) || 0));
     this.stepLock(m, cmd);
     this.shots.length = 0;
-    stepWeapons(m.chassis, m.loadout, m.weapons, this.pose(m), cmd, m.info.id, DT, this.shots, m.st.mode, m.st.rep > 0, m.lock);
+    // firing a weapon cancels a self-repair, like a hit does
+    if (stepWeapons(m.chassis, m.loadout, m.weapons, this.pose(m), cmd, m.info.id, DT, this.shots, m.st.mode, m.st.rep > 0, m.lock)) m.st.rep = 0;
     for (const s of this.shots) {
       if (s.def.kind === "hitscan") {
         const end = this.hitscan(m, s, cmd.rt);

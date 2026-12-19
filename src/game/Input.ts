@@ -21,7 +21,10 @@ export class Input {
     this.on(window, "keydown", (e) => {
       const k = e as KeyboardEvent;
       if (k.code === "Tab" || (this.locked && k.code === "Space")) k.preventDefault();
-      if (!this.keys.has(k.code)) this.onKey?.(k.code, true);
+      if (!this.keys.has(k.code)) {
+        this.onKey?.(k.code, true);
+        if (k.code === "KeyH") this.repairLatch = true;
+      }
       this.keys.add(k.code);
       if (k.code === "KeyR") this.reload = true;
       if (k.code === "Space") this.jumpLatch = true;
@@ -102,13 +105,15 @@ export class Input {
     this.jumpHeld = down;
     if (down) this.jumpLatch = true;
   }
-  /** self-repair key (H), or the touch repair button */
-  private repairTouch = false;
+  /** self-repair: a press of H, or of the touch repair button, toggles it (read once by consumeRepair) */
+  private repairLatch = false;
   touchRepair(down: boolean) {
-    this.repairTouch = down;
+    if (down) this.repairLatch = true;
   }
-  repairHeld(): boolean {
-    return this.locked && (this.repairTouch || this.keys.has("KeyH"));
+  consumeRepair(): boolean {
+    const r = this.repairLatch && this.locked;
+    this.repairLatch = false;
+    return r;
   }
   touchReload() {
     this.reload = true;
@@ -120,7 +125,6 @@ export class Input {
   private releaseTouch() {
     this.touchMove.mx = this.touchMove.mz = 0;
     this.jumpHeld = false;
-    this.repairTouch = false;
     this.buttons = 0;
   }
 

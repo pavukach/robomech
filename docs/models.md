@@ -79,7 +79,7 @@ Models read `Pose.mode`. **Bee-K** rolled up: legs shrink into their sockets and
 
 **Every ability shows**, also the ones that only change numbers. Cosmetic and local: each client animates from the ability mode and one "ability at work" flag (`abilityBurst` in `src/sim/movement.ts`, a snapshot bit for others), nothing else is sent.
 
-- **Jets** (`jets` in the spec, nozzle mouths drawn in the `jet` material): black when cold, heating through dark red to amber, with a flickering flame cone out of each. **Turbo** heats them over the whole windup (sputtering near the end), burns steadily while on (longer flames the faster it goes) and cools over the switch-off. **Jump** (Wisp, Ibex) and **Dash** (Ferret) fire a short full blast at takeoff / for the dash, and the nozzles cool after.
+- **Jets** (`jets` in the spec, nozzle mouths drawn in the `jet` material): black when cold, heating through dark red to amber, with a flickering flame cone out of each. **Turbo** heats them over the whole windup (sputtering near the end), burns steadily while on (longer flames the faster it goes, drawn smaller than the other abilities' by `turboFlame` in `data/game.json`) and cools over the switch-off. **Jump** (Wisp, Ibex) and **Dash** (Ferret) fire a short full blast at takeoff / for the dash, and the nozzles cool after.
 - **Siege:** Fortress's stabiliser jacks (`deploy` in the spec) slide their rams out until the pads reach the ground, and back in when it leaves siege.
 - Status: an **IC-S slow** tints the body frosty blue while it lasts. Self-repair drones: [combat.md](combat.md#repair).
 

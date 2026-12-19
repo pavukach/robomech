@@ -64,7 +64,8 @@ export function stepWeapons(
   repair = false,
   /** the pilot's lock-on: missile launchers fire only while it holds (sim/lock.ts). The host decides it; the client uses the host's last word */
   lock: LockState | null = null,
-): void {
+): boolean {
+  let fired = false;
   const reload = (cmd.f & F_RELOAD) !== 0;
   const yawErr = Math.abs(angleDiff(cmd.y, pose.torsoYaw));
   const reloadSpeed = (1 + mods(c, weapons, mode).reload) * (mode ? c.ability?.reloadMul ?? 1 : 1) * (repair ? GAME.repair.reloadMul : 1);
@@ -86,6 +87,7 @@ export function stepWeapons(
     // a missile launcher fires only while the lock holds: held long enough, target in range and outside its deadzone
     const trigger = fires(w.def) && (cmd.f & groups) !== 0 && canFire(w.def, lock);
     const n = w.step(dt, trigger, reload, w.hp <= 0, reloadSpeed);
+    if (n) fired = true;
     if (!n || !out) continue;
     const origin = mountMuzzle(c, i, pose);
     const fwd = dirFrom(pose.torsoYaw, pose.pitch);
@@ -105,4 +107,5 @@ export function stepWeapons(
       }
     }
   }
+  return fired;
 }

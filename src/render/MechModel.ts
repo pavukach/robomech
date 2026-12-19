@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { BARREL, designChassis, mountActive, MECH_SCALE, type ChassisDef, type MountDef } from "../content/mechs";
 import { weaponOrNull, type WeaponDef } from "../content/weapons";
+import { GAME } from "../content/data";
 import type { Loadout } from "../content/loadout";
 import { coverFrontZ, weaponPlace, type Cover, type Pose } from "../sim/kinematics";
 import { Parts, type Mat } from "../models/kit";
@@ -449,11 +450,12 @@ export class MechModel {
     const show = this.thrust > 0.02;
     this.flameMat.opacity = Math.min(1, this.thrust * 1.6) * (0.45 + Math.random() * 0.2);
     this.coreMat.opacity = Math.min(1, this.thrust * 1.6) * 0.7;
+    const size = ab?.id === "turbo" ? GAME.turboFlame : 1;
     for (const f of this.flames) {
       f.node.visible = show;
       if (!show) continue;
-      const len = f.r * (1.5 + 4.5 * this.thrust) * (0.85 + Math.random() * 0.3);
-      f.node.scale.set(f.r * 0.9, f.r * 0.9, len);
+      const len = f.r * (1.5 + 4.5 * this.thrust) * (0.85 + Math.random() * 0.3) * size;
+      f.node.scale.set(f.r * 0.9 * size, f.r * 0.9 * size, len);
     }
 
     // siege: the jacks slide out until their pads reach the ground under the hips

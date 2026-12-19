@@ -100,8 +100,7 @@ export function weaponItem(w: WeaponDef): CarouselItem<string> {
         ? ([
             ["Reload", reloadFact(w)],
             ["Falloff", falloffFact(w)],
-            ["Delivery", w.kind === "hitscan" ? "Instant" : w.lock ? "Homing missile" : "Projectile"],
-            ...(w.lock ? [["Lock-on", `fires after a ${GAME.lock.time} s lock, terrain is ignored${w.lock.min ? `; no damage inside the dead zone` : ""}`]] : []),
+            ["Delivery", w.kind === "hitscan" ? "Instant" : w.lock ? "Locks on" : "Projectile"],
           ] as [string, string][])
         : ([
             ["Type", w.kind === "shield" ? "Shield" : w.kind === "barrier" ? "Barrier" : "Passive"],

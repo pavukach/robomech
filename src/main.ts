@@ -3,8 +3,20 @@ import { App } from "./core/app";
 import { initTouch } from "./core/touch";
 import { initPhysics } from "./sim/physics";
 import { TitleScene } from "./scenes/TitleScene";
+import { compareKindOf } from "./ui/ComparePage";
 
 async function main() {
+  // /compare/weapons and /compare/mechs: a plain page, no game
+  const compare = compareKindOf(location.pathname.slice(import.meta.env.BASE_URL.length - 1));
+  if (compare) {
+    const { mountComparePage } = await import("./ui/ComparePage");
+    const ui = document.getElementById("ui")!;
+    document.getElementById("gl")?.remove();
+    document.getElementById("rotate")?.remove();
+    ui.style.pointerEvents = "auto";
+    mountComparePage(ui, compare);
+    return;
+  }
   initTouch();
   void initPhysics(); // fetched in the background: the title screen does not wait for it
   const app = new App(document.getElementById("gl") as HTMLCanvasElement, document.getElementById("ui")!);

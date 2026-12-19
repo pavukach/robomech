@@ -18,6 +18,8 @@ export interface GameData {
   /** self-repair (docs/combat.md#repair): hold `charge` s to start, then everything comes back to full over `time` s;
    *  from the first second held to the end, speed and reload speed are multiplied by these */
   repair: { charge: number; time: number; speedMul: number; reloadMul: number };
+  /** turbo jet flames are drawn at this fraction of the size of the other abilities' */
+  turboFlame: number;
   /** a regeneration passive (RGN-M) works only this many seconds after the last hit taken */
   regenDelay: number;
   /** lock-on (docs/weapons.md#lock-on): held `time` s, the lock lets every launcher fire; a target within `coneDeg` of the aim point can be locked; lost progress drains at `loss` s per second;

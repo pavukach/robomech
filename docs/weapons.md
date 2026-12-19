@@ -8,8 +8,8 @@ A weapon only fits a hardpoint of its own class (light / medium / heavy). Chassi
 
 | Class | Weapons |
 |---|---|
-| Light | **Needler** close-range stream · **Laser** single-shot beam, cannon range · **Seer-S** long-range, no falloff, low DPS · **Sling** slow-bullet revolver · **ML Mk. I** short-medium range, 4 missiles that reload together, rain down on the target · **ML Mk. II** longer range, deadzone |
-| Medium | **Vulkan-L** machine gun, big clip · **Laser-MX** · **Salvo** close missile volley · **ML Mk. III** big range, deadzone, more missiles · **ML Mk. I mod. B** short-medium range, flat flight, doesn't rise high · **Seer-M** like Seer-S, weak up close · **Cooker** plasma, shallow falloff · **Pnch** single-shot cannon |
+| Light | **Needler** close-range stream · **Laser** single-shot beam, cannon range · **Seer-S** long-range, no falloff, low DPS · **Sling** slow-bullet revolver · **ML Mk. I** short-medium range · **ML Mk. II** longer range, deadzone |
+| Medium | **Vulkan-L** machine gun, big clip · **Laser-MX** · **Salvo** close missile volley · **ML Mk. III** big range, deadzone · **ML Mk. I mod. B** short-medium range, flat flight · **Seer-M** like Seer-S, weak up close · **Cooker** plasma, shallow falloff · **Pnch** single-shot cannon |
 | Heavy | **Vulkan-H** heavy machine gun, big clip, best up close · **Laser-HX** hardest hitscan · **Laser-HY** rapid-fire beam, never reloads, shorter range than the other lasers · **ML Mk. IV** · **ML Mk. I mod. J** (missile launchers: [lock-on](#lock-on)) · **Burst** clip-fed rocket launcher, gradual falloff · **Pnch-S** two-barrel Pnch · **Pnch-R** long-range flat shell |
 
 **Lasers and cannons share a range** (medium, a little under the Seers), but lasers are the sustained-damage pick (higher DPS, hitscan, fast reload) and cannons the alpha pick (one huge hit, then a long reload). Pnch-R is the sniper. Laser-HY plays like the old Vulkan-H: a continuous stream at close range.
@@ -91,6 +91,11 @@ This makes a loadout's groups presets to switch between (e.g. a close-range set 
 3. **Projectiles are fast enough to hit at their range.** Sling is deliberately the slowest of them all.
 4. **Weakest bot vs heavy:** even the weakest bot loadout must kill a heavy mech within about a minute (bots fire in bursts, spread their aim and rarely use the second group, so real DPS is well below the sustained number).
 
+5. **Class steps:** the same role one class up (Needler, Vulkan-L, Vulkan-H; Laser, Laser-MX, Laser-HX) is worth about 20 % more sustained DPS.
+6. **Closer range, more DPS.** Sustained DPS falls as optimal range grows (roughly 80 near 50 m to 40 near 200 m for a light weapon, scaled by the class step).
+7. **A better DPS than a similar weapon is paid for in burst.** Streams (Needler, Vulkans) and sustained beams sit above the clip-dump weapons (Sling, Salvo, Cooker, Burst) at their range, which have the higher burst and alpha. Rockets stay well below a stream's burst; they have some burst because they are close range.
+8. **Lock-on missiles are a bit worse** than the non-lock weapons at their range: lower sustained DPS and lower alpha than the cannon or beam of the same class.
+
 Knobs: weapon damage in `data/weapons.json`, mech HP in `data/mechs.json`.
 
 ## Decisions
@@ -115,3 +120,4 @@ Knobs: weapon damage in `data/weapons.json`, mech HP in `data/mechs.json`.
 - **Impact feedback is cosmetic and client-side:** own shots use the local ray, other pilots' tracers the end point the host sends (an end within a couple of metres of max range counts as ran out, since the muzzle is drawn from the interpolated pose). Terrain and structure hits show an impact too: the point is to see whether the weapon reaches.
 - **"Lock-on through walls; launchers weaker because you don't aim; one standard lock time (3 s), not per missile; deadzone for long-range missiles, 0 damage on the chart":** the lock no longer checks line of sight. Launcher damage was cut so their sustained DPS sits at or below the lowest of the same-class weapons that reach as far (Mk. I and II near Seer-S, I mod. B and III near Pnch and Seer-M, IV near Pnch-S and Pnch-R, I mod. J below the close heavies). The deadzone was read as "the warhead isn't armed": `falloff` returns 0 inside `min`, so the chart, the loadout graph and the sim agree, as well as the launcher refusing a lock that close. Mk. II, III and IV have one; the short-range launchers don't.
 - **"Terrain should be completely ignored while locking":** besides dropping the line-of-sight test, the lock no longer uses the aim point (a terrain hit); the host rebuilds the camera ray from the input's yaw and pitch (`lockRay`, `src/sim/lock.ts`) and picks whoever is nearest its centre, as seen from the camera. The rebuilt camera ignores the pull-in the real one gets from walls behind it.
+- **Balance pass 2:** the numbers now follow the Balance rules 5–8. Streams (Needler, Vulkan-L, Vulkan-H) went up, the clip-dump weapons (Sling, Salvo, Cooker, Burst) down, and Salvo, Burst and the launchers fire slower, so their burst dps is a fraction of what it was. Vulkan-H is the top close-range stream, Laser-HY a notch under it with no reload. Missile launchers lost sustained DPS and alpha against the cannons and beams of their class (ML Mk. IV against Pnch-S and Pnch-R, Mk. I mod. J against Pnch-S). "Shorten the ML descriptions" was read as dropping the Lock-on line from the hangar; the delivery now says `Locks on`, and the dead zone stays a stat.
