@@ -13,6 +13,8 @@ export interface Settings {
   swapFire: boolean;
   /** render tier: auto picks low on touch devices and weak CPUs (src/core/quality.ts) */
   quality: "auto" | "low" | "high";
+  /** the tutorial was offered (and answered, either way): it is not offered again */
+  tutorial: boolean;
   selectedSlot: number;
   slots: Loadout[];
 }
@@ -32,6 +34,7 @@ function defaults(): Settings {
     invertY: false,
     swapFire: false,
     quality: "auto",
+    tutorial: false,
     selectedSlot: 0,
     slots: DEFAULT_SLOTS.map((s) => sanitizeLoadout(s)),
   };
@@ -53,6 +56,7 @@ function load(): Settings {
     s.sensitivity = Math.min(3, Math.max(0.2, Number(s.sensitivity) || 1));
     s.invertY = !!s.invertY;
     s.swapFire = !!s.swapFire;
+    s.tutorial = !!s.tutorial;
     if (!["auto", "low", "high"].includes(s.quality)) s.quality = "auto";
     s.slots = Array.from({ length: SLOT_COUNT }, (_, i) => sanitizeLoadout(Array.isArray(raw.slots) && raw.slots[i] ? raw.slots[i] : d.slots[i]));
     s.selectedSlot = Math.max(0, Math.min(SLOT_COUNT - 1, Math.floor(Number(s.selectedSlot) || 0)));

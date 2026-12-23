@@ -23,10 +23,10 @@ Mechs are 10–20 m tall ([game-design.md](game-design.md#scale)). Model code is
 
 ## Style
 
-- **Low poly, flat shaded.** No smooth normals, no textures. Few-sided prisms.
+- **Low poly, flat shaded.** No smooth normals, no textures (but for decals, drawn by code: [cosmetics.md](cosmetics.md)). Few-sided prisms.
 - **Chamfer, don't round.** Bevels and tapers make wedges and slopes.
 - **Readable silhouette per class.**
-- A model picks a **material slot**; the renderer sets the colour: `body` (chassis colour), `dark` (frame, joints), `metal` (barrels), `accent` (player or team colour), `glass` (visors), `glow` (the weapon's colour, emissive). A dead mech darkens and stops glowing.
+- A model picks a **material slot**; the renderer sets the colour: `body` (chassis colour, or a bought paint), `dark` (frame, joints), `metal` (barrels), `accent` (player or team colour), `glass` (visors), `glow` (the weapon's colour, emissive). A dead mech darkens and stops glowing.
 
 ## Fit rules
 
@@ -83,7 +83,7 @@ Models read `Pose.mode`. **Bee-K** rolled up: legs shrink into their sockets and
 - **Siege:** Fortress's stabiliser jacks (`deploy` in the spec) slide their rams out until the pads reach the ground, and back in when it leaves siege.
 - Status: an **IC-S slow** tints the body frosty blue while it lasts. Self-repair drones: [combat.md](combat.md#repair).
 
-Viewer: `mode=1`, `burst=1`, `repair=1|2`, `slow=1` (e.g. `show=goliath&mode=1`, `show=fortress&mode=1`, `show=bastion&repair=2`).
+Viewer: `mode=1`, `burst=1`, `repair=1|2`, `slow=1`, `paint=<id>`, `decal=<id>` (e.g. `show=goliath&mode=1`, `show=fortress&mode=1`, `show=bastion&repair=2`).
 
 ## NPC models
 

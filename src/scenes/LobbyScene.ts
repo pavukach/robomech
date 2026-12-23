@@ -1,6 +1,7 @@
 import type { App, Scene } from "../core/app";
 import { h, toast } from "../core/dom";
 import { currentLoadout, saveSettings, settings, SLOT_COUNT } from "../core/settings";
+import { dressed } from "../core/wardrobe";
 import { session } from "../core/session";
 import { chassis } from "../content/mechs";
 import { RAID } from "../content/npcs";
@@ -193,7 +194,7 @@ export class LobbyScene implements Scene {
               onclick: () => {
                 settings.selectedSlot = i;
                 saveSettings();
-                client.send({ t: "loadout", loadout: currentLoadout() });
+                client.send({ t: "loadout", loadout: dressed(currentLoadout()) });
                 renderSlots();
               },
             },
@@ -207,11 +208,15 @@ export class LobbyScene implements Scene {
     const readyBtn = h("button", { class: "btn big" }, "Ready");
     const startBtn = h("button", { class: "btn primary big" }, "Start match");
     const codeEl = h("span", { class: "code-big" }, "…");
+    const addAi = h("button", { class: "btn small add-ai", onclick: () => session.host?.addAI() }, "Add AI");
 
     const render = (room: RoomState) => {
       codeEl.textContent = room.code;
       const me = room.players.find((p) => p.id === client.you);
       const tdm = room.settings.mode === "tdm";
+      const canEditAi = client.isHost && room.phase === "lobby" && !room.settings.fixed;
+      addAi.style.display = canEditAi ? "" : "none";
+      addAi.disabled = room.players.length >= room.settings.maxPlayers;
       players.replaceChildren(
         ...room.players.map((p) =>
           h(
@@ -224,6 +229,7 @@ export class LobbyScene implements Scene {
             tdm && p.id === client.you && room.phase === "lobby"
               ? h("button", { class: "btn small", onclick: () => client.send({ t: "team", v: p.team ? 0 : 1 }) }, "Switch team")
               : null,
+            canEditAi && p.bot ? h("button", { class: "btn small", onclick: () => session.host?.removeAI(p.id) }, "Remove") : null,
           ),
         ),
       );
@@ -295,7 +301,7 @@ export class LobbyScene implements Scene {
       h(
         "div",
         { class: "lobby-grid" },
-        h("div", { class: "panel" }, label("Pilots"), players, label("Comms"), chatLog, chatIn),
+        h("div", { class: "panel" }, label("Pilots"), players, addAi, label("Comms"), chatLog, chatIn),
         h(
           "div",
           { class: "col" },

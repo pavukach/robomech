@@ -79,6 +79,8 @@ export interface BakedPiece {
 }
 
 export interface BakedGround extends Omit<GroundDef, "h" | "v" | "cells" | "ids" | "outer"> {
+  /** the cells' Voronoi sites (x, depth, z): the map file computes the vertices from them, the game has no use for them */
+  sites: number[];
   h: number[];
   v: number[];
   cells: number[][];

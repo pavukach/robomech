@@ -22,6 +22,8 @@ export class Bot {
   private holding = false;
   /** ability key state of the previous tick: toggles need a press, so the key is released in between */
   private abDown = false;
+  /** the tutorial's bot: stays where it was put (it still turns and shoots) */
+  still = false;
 
   constructor(private id: number) {}
 
@@ -145,6 +147,11 @@ export class Bot {
     cmd.p = this.pitch;
     cmd.mx = moveX;
     cmd.mz = moveZ;
+    if (this.still) {
+      cmd.mx = 0;
+      cmd.mz = 0;
+      cmd.f &= ~F_JUMP;
+    }
     void this.id;
     return cmd;
   }

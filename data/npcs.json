@@ -186,6 +186,21 @@
     "max": 1
   },
   {
+    "id": "dummy",
+    "name": "TARGET",
+    "hp": 2500,
+    "speed": 0,
+    "turn": 0,
+    "half": [4.6, 3, 7],
+    "model": "hauler",
+    "hold": 0,
+    "score": 0,
+    "weight": 0,
+    "max": 0,
+    "cost": 1,
+    "color": "#b0653c"
+  },
+  {
     "id": "siege",
     "name": "SIEGE",
     "hp": 3000,

@@ -1,0 +1,32 @@
+{
+  "start": 200,
+  "reward": { "perScore": 0.2, "mvp": 100, "practice": 0.5 },
+  "gunShare": 0.4,
+  "paints": [
+    { "id": "ash", "name": "Ash", "pattern": "solid", "colors": ["#6f7270"], "price": 150 },
+    { "id": "bone", "name": "Bone", "pattern": "solid", "colors": ["#c9c0a6"], "price": 150 },
+    { "id": "olive", "name": "Olive", "pattern": "solid", "colors": ["#5f6b3a"], "price": 150 },
+    { "id": "rust", "name": "Rust", "pattern": "solid", "colors": ["#8a4a2c"], "price": 200 },
+    { "id": "navy", "name": "Navy", "pattern": "solid", "colors": ["#2f435f"], "price": 200 },
+    { "id": "oxblood", "name": "Oxblood", "pattern": "solid", "colors": ["#6d2424"], "price": 250 },
+    { "id": "graphite", "name": "Graphite", "pattern": "solid", "colors": ["#303336"], "price": 300 },
+    { "id": "woodland", "name": "Woodland", "pattern": "camo", "colors": ["#59683a", "#3a4428", "#7a6a48"], "scale": 0.9, "price": 500 },
+    { "id": "desert", "name": "Desert", "pattern": "camo", "colors": ["#b79a6a", "#8d6f47", "#d3bf95"], "scale": 0.9, "price": 500 },
+    { "id": "arctic", "name": "Arctic", "pattern": "digital", "colors": ["#c8cdca", "#8f9a9e", "#5d686e"], "scale": 2.6, "price": 600 },
+    { "id": "urban", "name": "Urban", "pattern": "digital", "colors": ["#7c7f7d", "#4a4d4c", "#2b2d2e"], "scale": 2.6, "price": 600 },
+    { "id": "tiger", "name": "Tiger", "pattern": "tiger", "colors": ["#b8752e", "#26221d"], "scale": 1.5, "price": 800 },
+    { "id": "hazard", "name": "Hazard", "pattern": "stripes", "colors": ["#c79a2a", "#242424"], "scale": 0.9, "price": 700 },
+    { "id": "racing", "name": "Racing", "pattern": "bands", "colors": ["#c3c2b6", "#8a2f27"], "scale": 0.7, "price": 700 },
+    { "id": "checker", "name": "Checker", "pattern": "checker", "colors": ["#c3c2b6", "#2a2b2c"], "scale": 1.7, "price": 900 }
+  ],
+  "decals": [
+    { "id": "star", "name": "Star", "shape": "star", "color": "#d8d2c0", "price": 100 },
+    { "id": "roundel", "name": "Roundel", "shape": "roundel", "color": "#d8d2c0", "price": 100 },
+    { "id": "chevrons", "name": "Chevrons", "shape": "chevrons", "color": "#d9a33c", "price": 100 },
+    { "id": "bolt", "name": "Bolt", "shape": "bolt", "color": "#d9a33c", "price": 150 },
+    { "id": "ace", "name": "Ace", "shape": "ace", "color": "#d8d2c0", "price": 150 },
+    { "id": "seven", "name": "07", "shape": "seven", "color": "#d8d2c0", "price": 150 },
+    { "id": "target", "name": "Target", "shape": "target", "color": "#c4503b", "price": 200 },
+    { "id": "skull", "name": "Skull", "shape": "skull", "color": "#d8d2c0", "price": 300 }
+  ]
+}

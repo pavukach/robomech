@@ -186,7 +186,8 @@ function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number
       const layers = Math.max(1, Math.round((surface(cx, cz) - floor) / cellH));
       const ly = T.shell / layers;
       for (let gy = 0; gy < layers; gy++)
-        sites.push([-half + (gx + 0.5 + (r() - 0.5) * 0.8) * sp, -T.shell + (gy + 0.5 + (r() - 0.5) * 0.8) * ly, -half + (gz + 0.5 + (r() - 0.5) * 0.8) * sp]);
+        // rounded to the map file's grid: it stores them to compute the vertices from
+        sites.push([r2(-half + (gx + 0.5 + (r() - 0.5) * 0.8) * sp), r2(-T.shell + (gy + 0.5 + (r() - 0.5) * 0.8) * ly), r2(-half + (gz + 0.5 + (r() - 0.5) * 0.8) * sp)]);
     }
   colStart.push(sites.length);
   const cells = shellCells(sites, sn, colStart, half, T.shell);
@@ -207,7 +208,9 @@ function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number
         }
         if (ids[ids.length - 1] !== k && ids[0] !== k) ids.push(k);
       }
-      if (ids.length >= 3) out.push(f.l, ids.length, ...ids);
+      // start every ring at its lowest vertex: the two sides of a face then differ only in direction (mapfile.ts)
+      const low = ids.indexOf(Math.min(...ids));
+      if (ids.length >= 3) out.push(f.l, ids.length, ...ids.slice(low), ...ids.slice(0, low));
     }
     return out;
   });
@@ -263,6 +266,7 @@ function bakeGround(L: MapLayout, pieces: Piece[], ground: (x: number, z: number
     floor,
     h,
     v: verts,
+    sites: sites.flat(),
     cells: packed,
     ids: id,
     colors: [L.ground, L.dirt, L.rock],

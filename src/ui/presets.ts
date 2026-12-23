@@ -4,11 +4,13 @@ import { Spinner } from "../render/Spinner";
 import { CHASSIS, chassis } from "../content/mechs";
 import type { Loadout } from "../content/loadout";
 import { saveSettings, settings, SLOT_COUNT } from "../core/settings";
+import { dressed } from "../core/wardrobe";
 import { MechModel, PLAYER_COLORS } from "../render/MechModel";
 import type { Showpiece } from "./Carousel";
 
-/** a loadout as a carousel piece: the whole mech with its weapons */
-export function mechPiece(lo: Loadout): Showpiece {
+/** a loadout as a carousel piece: the whole mech with its weapons, in what the pilot has it wear (or `lo.skin`, to try something on) */
+export function mechPiece(raw: Loadout): Showpiece {
+  const lo = raw.skin ? raw : dressed(raw);
   const c = chassis(lo.chassis);
   const m = new MechModel(c, lo, PLAYER_COLORS[0]);
   return {
@@ -74,7 +76,7 @@ export class PresetRail {
   /** (re)build the models whose preset changed, and the labels */
   refresh() {
     for (let i = 0; i < SLOT_COUNT; i++) {
-      const lo = settings.slots[i];
+      const lo = dressed(settings.slots[i]);
       const key = JSON.stringify(lo);
       const old = this.pieces[i];
       if (old?.key === key) continue;

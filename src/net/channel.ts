@@ -71,7 +71,14 @@ class MemChannel extends Channel {
     if (this.closed) return;
     // round-trip through the wire format so the host's own player sees exactly what remote players see
     const bin = encodeMsg(msg, this);
-    const copy = bin ? decodeMsg(bin, this.other) : JSON.parse(JSON.stringify(msg));
+    let copy: unknown;
+    try {
+      copy = bin ? decodeMsg(bin, this.other) : JSON.parse(JSON.stringify(msg));
+    } catch {
+      // a snapshot whose baseline this end no longer holds (a hidden or loading tab): lost, as on a network link. The
+      // host sends inside its tick, so throwing here would starve every other pilot
+      return;
+    }
     queueMicrotask(() => this.other.deliver(copy, rel));
   }
   close(): void {

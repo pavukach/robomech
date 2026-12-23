@@ -37,6 +37,7 @@ The docs are the spec: the code follows them, and they are updated with every ch
 - [Destruction](docs/destruction.md): pieces, collapse, terrain, debris, the build-time bake
 - [Netcode](docs/netcode.md): topology, wire format, lag compensation, rooms, signalling budget
 - [UI design](docs/ui-design.md): cockpit interface, HUD, copy rules
+- [Cosmetics](docs/cosmetics.md): credits, paint, decals
 - [Models](docs/models.md): mech and weapon models as code, style, viewer (`/models.html`)
 
 All tunable numbers (stats, damage, ranges, respawn...) are in [`data/`](data/README.md), not in the docs or the code.

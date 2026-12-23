@@ -3,16 +3,20 @@
  * code in src/models/ (spec: docs/models.md); geometry is built once per chassis / weapon and shared.
  */
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BARREL, designChassis, mountActive, MECH_SCALE, type ChassisDef, type MountDef } from "../content/mechs";
 import { weaponOrNull, type WeaponDef } from "../content/weapons";
 import { GAME } from "../content/data";
+import { decal, decalPlace, DECAL_PLACES, gunPlace, paint, type DecalPlace, type Paint } from "../content/cosmetics";
 import type { Loadout } from "../content/loadout";
 import { coverFrontZ, weaponPlace, type Cover, type Pose } from "../sim/kinematics";
 import { Parts, type Mat } from "../models/kit";
 import { hipJoints, legLengths, MECH_MODELS, type Jet, type MechSpec } from "../models/mechs";
 import type { V3 } from "../models/kit";
 import { modelScale, SHIELD_CENTRE, WEAPON_MODELS } from "../models/weapons";
+import { decalGeometry, decalMaterial } from "./decals";
 import { RepairDrones } from "./Drones";
+import { makeCoat, type Coat } from "./paint";
 
 export type Built = [Mat, THREE.BufferGeometry][];
 
@@ -34,6 +38,8 @@ interface ChassisGeo {
   base: Built | null;
   jets: Jet[];
   deploy: { built: Built; dir: V3; low: number }[];
+  /** decal shapes, made when first worn; null: no spot for one */
+  decals: Partial<Record<DecalPlace, THREE.BufferGeometry | null>>;
 }
 
 const chassisCache = new Map<string, ChassisGeo>();
@@ -68,9 +74,22 @@ function chassisGeo(c: ChassisDef): ChassisGeo {
     base: spec.base ? make((p) => spec.base!(p, c)).build() : null,
     jets: spec.jets?.(c) ?? [],
     deploy: (spec.deploy?.(c) ?? []).map((d) => ({ built: make((p) => d.build(p)).build(), dir: d.dir, low: d.low })),
+    decals: {},
   };
   chassisCache.set(c.id, g);
   return g;
+}
+
+/** the decal's geometry in the space of its part: the torso, or the arm (the torso's side on a chassis without arms) */
+function decalOn(g: ChassisGeo, place: DecalPlace): THREE.BufferGeometry | null {
+  if (g.decals[place] === undefined) {
+    const arm = place === "larm" ? g.arm?.[0] : place === "rarm" ? g.arm?.[1] : null;
+    const part = arm ?? g.torso;
+    const solid = mergeGeometries(part.filter(([m]) => m !== "glass" && m !== "glow").map(([, geo]) => geo));
+    g.decals[place] = solid ? decalGeometry(solid, part.find(([m]) => m === "glass")?.[1] ?? null, place) : null;
+    solid?.dispose();
+  }
+  return g.decals[place]!;
 }
 
 const weaponCache = new Map<string, Built>();
@@ -111,7 +130,10 @@ export interface MechFx {
 // ---------------------------------------------------------------------------
 
 export class Palette {
-  body: THREE.MeshStandardMaterial;
+  /** every painted material: the mech's first, then the weapons painted on their own */
+  coats: Coat[] = [];
+  /** decals, darkened with the coats */
+  decals: Coat[] = [];
   dark = new THREE.MeshStandardMaterial({ color: 0x2b2e34, metalness: 0.4, roughness: 0.7, flatShading: true });
   metal = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.5, roughness: 0.45, flatShading: true });
   accent: THREE.MeshStandardMaterial;
@@ -127,8 +149,8 @@ export class Palette {
   jet = new THREE.MeshStandardMaterial({ color: 0x141518, emissive: 0xffa040, emissiveIntensity: 0, metalness: 0.6, roughness: 0.4, flatShading: true });
   private glows = new Map<number, THREE.MeshStandardMaterial>();
 
-  constructor(body: number, accent: number) {
-    this.body = new THREE.MeshStandardMaterial({ color: body, metalness: 0.25, roughness: 0.65, flatShading: true });
+  constructor(body: number, accent: number, coat: Paint | null = null) {
+    this.coats.push(makeCoat(body, coat));
     this.accent = new THREE.MeshStandardMaterial({
       color: accent,
       emissive: accent,
@@ -136,6 +158,17 @@ export class Palette {
       roughness: 0.6,
       flatShading: true,
     });
+  }
+
+  get body() {
+    return this.coats[0].mat;
+  }
+
+  /** a body material of its own, for a weapon with its own paint */
+  coat(p: Paint): THREE.MeshStandardMaterial {
+    const c = makeCoat(0xffffff, p);
+    this.coats.push(c);
+    return c.mat;
   }
 
   get(mat: Mat, glow: number): THREE.MeshStandardMaterial {
@@ -149,7 +182,7 @@ export class Palette {
   }
 
   all() {
-    return [this.body, this.dark, this.metal, this.accent, this.glass, this.jet, ...this.glows.values()];
+    return [...this.coats.map((c) => c.mat), ...this.decals.map((c) => c.mat), this.dark, this.metal, this.accent, this.glass, this.jet, ...this.glows.values()];
   }
 
   dispose() {
@@ -157,9 +190,9 @@ export class Palette {
   }
 }
 
-export function meshes(into: THREE.Object3D, built: Built, pal: Palette, glow = 0xffffff) {
+export function meshes(into: THREE.Object3D, built: Built, pal: Palette, glow = 0xffffff, body = pal.body) {
   for (const [mat, geo] of built) {
-    const m = new THREE.Mesh(geo, pal.get(mat, glow));
+    const m = new THREE.Mesh(geo, mat === "body" ? body : pal.get(mat, glow));
     m.castShadow = true;
     m.receiveShadow = true;
     into.add(m);
@@ -308,7 +341,8 @@ export class MechModel {
     this.spec = g.spec;
     this.thighLen = g.thighLen;
     this.shinLen = g.shinLen;
-    const pal = (this.pal = new Palette(c.color, accent));
+    const skin = loadout.skin ?? {};
+    const pal = (this.pal = new Palette(c.color, accent, paint(skin.body)));
 
     // ---- legs (index 0 = left, +X)
     this.hips.position.y = d.legH;
@@ -357,6 +391,19 @@ export class MechModel {
       this.arms.push(arm);
     });
 
+    // ---- decals
+    for (const place of DECAL_PLACES) {
+      const d = decal(skin[decalPlace(place)]);
+      const geo = d && decalOn(g, place);
+      if (!d || !geo) continue;
+      const mat = decalMaterial(d);
+      pal.decals.push({ mat, base: mat.color.clone() });
+      const m = new THREE.Mesh(geo, mat);
+      m.receiveShadow = true;
+      const onArm = g.arm && (place === "larm" || place === "rarm");
+      (onArm ? this.arms[place === "larm" ? 0 : 1] : this.shell).add(m);
+    }
+
     // ---- barrier bubble: a faceted sphere around the whole mech
     this.bubble = new THREE.Mesh(
       new THREE.IcosahedronGeometry(d.height * 0.62, 1),
@@ -389,7 +436,8 @@ export class MechModel {
     c.mounts.forEach((mount, i) => {
       const node = new THREE.Group();
       const def = weaponOrNull(loadout.weapons[i]);
-      if (def) meshes(node, weaponGeo(def), pal, def.color);
+      const own = paint(skin[gunPlace(mount.id)]);
+      if (def) meshes(node, weaponGeo(def), pal, def.color, own ? pal.coat(own) : pal.body);
       // shields are modelled for the left arm; the right arm gets the mirror image
       this.flip.push(def?.model === "shield" && mount.offset[0] < 0 ? -1 : 1);
       node.scale.x = this.flip[i];
@@ -477,8 +525,10 @@ export class MechModel {
       this.drones.update(dt, this.root.visible ? rep : 0, pose.x, pose.y, pose.z);
     }
 
-    this.pal.body.emissive.setHex(this.fx.slow && !this.dead ? FROST : 0);
-    this.pal.body.emissiveIntensity = 0.3;
+    for (const { mat } of this.pal.coats) {
+      mat.emissive.setHex(this.fx.slow && !this.dead ? FROST : 0);
+      mat.emissiveIntensity = 0.3;
+    }
   }
 
   // ---- stepping on real ground (spec: docs/models.md#animation)
@@ -814,7 +864,7 @@ export class MechModel {
   setState(alive: boolean, offline = 0) {
     this.dead = !alive;
     this.offline = offline;
-    this.pal.body.color.setHex(this.c.color).multiplyScalar(alive ? 1 : 0.25);
+    for (const c of [...this.pal.coats, ...this.pal.decals]) c.mat.color.copy(c.base).multiplyScalar(alive ? 1 : 0.25);
     this.pal.accent.emissiveIntensity = alive ? 0.08 : 0;
     this.pal.glass.emissiveIntensity = alive ? 0.25 : 0;
   }
@@ -840,9 +890,10 @@ export const TEAM_COLORS = [0x5d86b8, 0xb8584d];
 /** Standalone weapon model with its own materials (hangar carousel). */
 export class WeaponModel {
   root = new THREE.Group();
-  private pal = new Palette(0x8a8f86, 0xc8813a);
+  private pal: Palette;
 
-  constructor(def: WeaponDef) {
+  constructor(def: WeaponDef, coat: Paint | null = null) {
+    this.pal = new Palette(0x8a8f86, 0xc8813a, coat);
     const g = new THREE.Group();
     meshes(g, weaponGeo(def), this.pal, def.color);
     // spin about the model's own centre (its bounds seen from above), not the hardpoint

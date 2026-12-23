@@ -52,7 +52,7 @@ Scale: [game-design.md](game-design.md#scale).
 - Inputs: map layouts (`src/content/maps.ts`), `src/content/relief.ts`, `data/destruction.json`, `scripts/bake/`. Output: `src/generated/` (not checked in).
 - Produces the pieces, their mesh geometry and neighbour graph.
 - Deterministic: the same inputs give the same files. Its hash is checked when a player joins, so peers always agree on piece ids.
-- Each map is one binary file (`src/content/mapfile.ts`): a JSON header plus packed integer streams, gzipped. The bake reads every file back and fails if it does not give exactly the same numbers. A match downloads only its own map; game messages that arrive while it loads are kept and replayed.
+- Each map is one binary file (`src/content/mapfile.ts`): a JSON header plus packed integer streams, gzipped. To keep it small, a face between two ground cells is stored once, and ground vertices are computed from the cells' Voronoi sites, with only the rounding difference stored. The bake reads every file back and fails if it does not give exactly the same numbers. A match downloads only its own map; game messages that arrive while it loads are kept and replayed.
 - Loading: a worker fetches, unzips and decodes the map; the physics world and the meshes are then built on the main thread behind a `LOADING` readout. The physics engine itself is fetched on demand, not with the title screen.
 - The physics step skips the engine's JS bookkeeping for soft bodies (which walks every collider each step; nothing here makes soft bodies), so its cost no longer grows with the number of pieces.
 

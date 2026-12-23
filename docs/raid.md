@@ -38,6 +38,7 @@ Small waves arrive at random points: most **parachute in** from the sky, **flyer
 | `breacher` | Suicide tank: fast, no gun, a charge on its back. It drives into a pilot and explodes: splash damage to pilots and structures, none to NPCs, no score for anyone. Shoot it first. |
 | `hauler` | Harmless transporter: no gun, wanders between random points. A little score. |
 | `engineer` | A hauler that carries repairs: leaves a repair pack. |
+| `dummy` | A bulky unarmed target for the [tutorial](tutorial.md); never spawns in waves (`max` 0). |
 | `siege` | An elite boss: slow, huge HP, long range cannon, high score. Rare, and never more than one alive. |
 
 An NPC's gun is one of the projectile weapons from `data/weapons.json` (so its shells look and fly like a player's), with its damage scaled by the NPC and, optionally, `gun` overrides in `data/npcs.json` for how the shot looks and flies (the clients read the same overrides). NPC shells fly through other NPCs. The pilots' passive damage bonus applies to NPCs; slow and mark do not.

@@ -21,6 +21,8 @@ export interface CarouselItem<T> {
   facts?: [string, string][];
   /** can be looked at but not picked: the reason, e.g. "Incompatible" */
   disabled?: string;
+  /** what the pick button says (default "Equip") */
+  action?: string;
 }
 
 /** A 3D model shown in the carousel. */
@@ -43,6 +45,8 @@ export interface CarouselOpts<T> {
   build: (v: T) => Showpiece;
   /** optional extra graphic in the stats panel (candidate, equipped) */
   chart?: (v: T, equipped: T | null) => Element | null;
+  /** turntable angle to start from, to show another side first */
+  yaw?: number;
   onPick: (v: T) => void;
   onClose?: () => void;
 }
@@ -160,7 +164,7 @@ export class CarouselOverlay<T> {
     this.scene.add(key, rim, this.rail);
 
     // drag rotates the centre model; a plain click on a side navigates
-    this.spinner = new Spinner(this.canvas, 0.35, 0.5);
+    this.spinner = new Spinner(this.canvas, 0.35, o.yaw ?? 0.5);
     this.canvas.addEventListener("pointerup", (e) => {
       if (this.spinner.dragged) return;
       const r = this.canvas.getBoundingClientRect();
@@ -210,7 +214,7 @@ export class CarouselOverlay<T> {
     );
     const ref = eq && !isEq ? eq.stats : null;
     this.pickBtn.disabled = !!it.disabled;
-    this.pickBtn.textContent = it.disabled ?? "Equip";
+    this.pickBtn.textContent = it.disabled ?? it.action ?? "Equip";
     // only the stats this item has: a shield has no damage row to compare
     const defs = this.o.stats.filter((d) => it.stats[d.key] !== null && it.stats[d.key] !== undefined);
     const half = Math.ceil(defs.length / 2);

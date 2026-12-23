@@ -2,6 +2,7 @@
   "fireGroups": 5,
   "respawnTime": 5,
   "nextMatch": 10,
+  "publicPilots": 4,
   "minFalloff": 0.2,
   "slowMul": 0.5,
   "repair": { "charge": 3, "time": 15, "speedMul": 0.5, "reloadMul": 0.5 },
@@ -17,6 +18,19 @@
     "light": { "half": [0.7, 0.8], "back": 1.6 },
     "medium": { "half": [1.2, 1.1], "back": 2 },
     "heavy": { "half": [1.9, 1.7], "back": 2.8 }
+  },
+  "tutorial": {
+    "map": "tundra",
+    "loadout": { "chassis": "ibex", "weapons": ["vulkan-l", "pnch", "sling"], "groups": [1, 1, 2] },
+    "bot": { "chassis": "ferret", "weapons": ["ic-l", "ic-l", "ic-l"], "share": 0.5 },
+    "marks": [[55, 0], [-70, 25], [170, 0]],
+    "markRange": 150,
+    "aimDeg": 4,
+    "farTarget": 110,
+    "nearTarget": 40,
+    "walk": 150,
+    "arrive": 22,
+    "hurt": 0.5
   },
   "pitchDeg": { "min": -35, "max": 45 },
   "converge": { "fullDeg": 3, "noneDeg": 10, "minDist": 10 },

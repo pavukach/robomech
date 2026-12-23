@@ -2,10 +2,12 @@ import "./style.css";
 import { App } from "./core/app";
 import { initTouch } from "./core/touch";
 import { initPhysics } from "./sim/physics";
+import { fault, initErrors } from "./core/errors";
 import { TitleScene } from "./scenes/TitleScene";
 import { compareKindOf } from "./ui/ComparePage";
 
 async function main() {
+  initErrors();
   // /compare/weapons and /compare/mechs: a plain page, no game
   const compare = compareKindOf(location.pathname.slice(import.meta.env.BASE_URL.length - 1));
   if (compare) {
@@ -28,7 +30,4 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
   navigator.serviceWorker.register(`${base}sw.js`, { scope: base }).catch((e) => console.warn("service worker", e));
 }
 
-main().catch((e) => {
-  console.error(e);
-  document.body.insertAdjacentHTML("beforeend", `<pre style="color:#f66;padding:20px">${String(e?.stack ?? e)}</pre>`);
-});
+main().catch((e) => fault("Startup failed", e));

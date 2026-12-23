@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { clear } from "./dom";
+import { clearFault, fault } from "./errors";
 import { prof } from "./profiler";
 import { Adaptive, Q } from "./quality";
 
@@ -21,7 +22,15 @@ export class App {
 
   constructor(canvas: HTMLCanvasElement, ui: HTMLElement) {
     this.ui = ui;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Q.antialias, powerPreference: "high-performance" });
+    try {
+      this.renderer = new THREE.WebGLRenderer({ canvas, antialias: Q.antialias, powerPreference: "high-performance" });
+    } catch (e) {
+      fault("WebGL unavailable", e);
+      throw e;
+    }
+    // three.js restores the context's state itself; until then there is nothing to show
+    canvas.addEventListener("webglcontextlost", () => fault("Graphics lost"));
+    canvas.addEventListener("webglcontextrestored", clearFault);
     this.renderer.setPixelRatio(Math.min(Q.pixelRatio, devicePixelRatio));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -49,7 +58,14 @@ export class App {
     clear(this.ui);
     this.renderer.clear();
     this.current = scene;
-    await scene.enter();
+    try {
+      await scene.enter();
+    } catch (e) {
+      // a half-built scene: only a reload gets out of it
+      this.current = null;
+      fault("Load failed", e);
+      return;
+    }
     scene.resize?.(this.width, this.height);
   }
 

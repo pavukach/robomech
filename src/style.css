@@ -2385,3 +2385,197 @@ html[data-touch] .end-panel {
     overflow: auto;
   }
 }
+
+/* ---------------------------------------------------------------- tutorial (docs/tutorial.md) */
+
+/* the offer on the title screen: the accept button is the big one, the refusal a small one under it, and there is no close box */
+.tut-offer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 11, 10, 0.7);
+}
+.tut-offer-panel {
+  width: 560px;
+  max-width: 92vw;
+  padding: 24px 28px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.tut-offer-text {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.tut-offer-panel .btn.big {
+  padding: 13px 14px;
+  font-size: 16px;
+}
+.tut-skip {
+  align-self: center;
+  color: var(--text-2);
+}
+
+/* the current step: its number, one line, the controls; a green strip when it is done */
+.tut {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 14px;
+  background: rgba(27, 30, 28, 0.92);
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--amber);
+  white-space: nowrap;
+}
+.tut.ok {
+  border-left-color: var(--green);
+}
+.tut.hidden {
+  display: none;
+}
+/* a note: a sentence or two, asks for nothing */
+.tut.info {
+  border-left-color: var(--steel);
+  white-space: normal;
+  max-width: 620px;
+}
+.tut.info .tut-t {
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  line-height: 1.35;
+}
+.tut-n {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.tut-t {
+  font-size: 18px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.tut-keys {
+  display: flex;
+  gap: 4px;
+}
+.tut-keys .key {
+  min-width: 26px;
+  font-size: 13px;
+  padding: 2px 7px;
+}
+.tut-marks {
+  pointer-events: none;
+}
+/* a marker: a flat amber diamond with the distance under it; at the screen edge an arrow points the way */
+.tut-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--amber);
+}
+.tut-dia {
+  position: absolute;
+  left: -17px;
+  top: -17px;
+  width: 33px;
+  height: 33px;
+  box-sizing: border-box;
+  border: 3px solid currentColor;
+  background: rgba(18, 20, 18, 0.55);
+  transform: rotate(45deg) scale(0.75);
+}
+.tut-dist {
+  position: absolute;
+  left: -60px;
+  width: 120px;
+  top: 27px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  letter-spacing: 0.1em;
+}
+.tut-arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  display: none;
+}
+.tut-mark.off .tut-arrow {
+  display: block;
+}
+.tut-arrow::after {
+  content: "";
+  position: absolute;
+  left: 30px;
+  top: -9px;
+  border: 9px solid transparent;
+  border-left: 15px solid currentColor;
+  border-right: 0;
+}
+
+/* ---------------------------------------------------------------- faults (docs/ui-design.md#faults) */
+
+.fault {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 11, 10, 0.85);
+  pointer-events: auto;
+}
+.fault-panel {
+  width: 560px;
+  max-width: 92vw;
+  max-height: 92vh;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-left: 3px solid var(--red);
+}
+.fault-detail {
+  margin: 0;
+  max-height: 30vh;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  user-select: text;
+}
+.tutorial-replay {
+  color: var(--text-2);
+}
+
+/* ---------------------------------------------------------------- credits and paint (docs/cosmetics.md) */
+
+.credits {
+  color: var(--amber);
+  font-size: 14px;
+}
+.hangar-tabs {
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.hangar-tabs .chip {
+  flex: 1;
+  padding: 8px;
+}
+.mount.place {
+  grid-template-columns: 1fr 180px;
+}
+.add-ai {
+  align-self: flex-start;
+  margin-bottom: 14px;
+}

@@ -1,3 +1,4 @@
+import { sanitizeSkin, type Skin } from "./cosmetics";
 import { GAME } from "./data";
 import { CHASSIS, chassis, type MountDef } from "./mechs";
 import { weaponOrNull, weaponsForClass, type WeaponDef } from "./weapons";
@@ -15,6 +16,8 @@ export interface Loadout {
   weapons: (string | null)[];
   /** fire group membership per mount: a bitmask, bit (g - 1) = group g. A weapon can belong to several. */
   groups: number[];
+  /** what the mech wears (docs/cosmetics.md); looks only */
+  skin?: Skin;
 }
 
 export function defaultLoadout(chassisId: string): Loadout {
@@ -41,5 +44,6 @@ export function sanitizeLoadout(raw: unknown): Loadout {
     const g = Array.isArray(r.groups) ? r.groups[i] : undefined;
     return Number.isInteger(g) && g! >= 0 && g! <= maxMask ? g! : groupBit(m.group);
   });
-  return { chassis: c.id, weapons, groups };
+  const skin = sanitizeSkin(c.id, r.skin);
+  return { chassis: c.id, weapons, groups, ...(skin ? { skin } : {}) };
 }

@@ -85,6 +85,8 @@ export interface SimConfig {
   mode: GameMode;
   scoreLimit: number;
   timeLimit: number;
+  /** the tutorial (docs/tutorial.md): a raid with no waves */
+  tutorial?: boolean;
 }
 
 export class HostSim {
@@ -218,6 +220,30 @@ export class HostSim {
     m.mover.collider.setEnabled(true);
     m.mover.collider.setTranslation({ x: m.st.x, y: m.st.y + 12, z: m.st.z });
     m.history.length = 0;
+  }
+
+  /** tutorial: take a share of a pilot's torso and legs HP, never all of it */
+  hurt(id: number, share: number): void {
+    const m = this.mechs.get(id);
+    if (!m || !m.alive) return;
+    for (const k of HP_PARTS) m.hp[k] = Math.max(1, Math.round(m.hp[k] - m.chassis.hp[k] * share));
+  }
+
+  /** tutorial: put an AI pilot at (x, z), still, with a share of its HP and every second weapon offline */
+  placeBot(id: number, x: number, z: number, share: number): void {
+    const m = this.mechs.get(id);
+    if (!m || !m.bot) return;
+    m.bot.still = true;
+    const y = this.groundY(x, z) + 3;
+    m.st.x = x;
+    m.st.y = y;
+    m.st.z = z;
+    m.st.vy = 0;
+    m.mover.collider.setTranslation({ x, y: y + 12, z });
+    for (const k of HP_PARTS) m.hp[k] = Math.max(1, Math.round(m.chassis.hp[k] * share));
+    m.weapons.forEach((w, i) => {
+      if (w && i % 2 === 1) w.hp = 0;
+    });
   }
 
   /** ground surface height at a point: the real one, since the ground is ordinary pieces, not a formula. `from`: look

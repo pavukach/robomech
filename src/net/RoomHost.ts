@@ -60,6 +60,7 @@ export class RoomHost {
     private transport: HostTransport | null,
     private directory: Directory | null,
     private practiceBots = 0,
+    private tutorial = false,
   ) {}
 
   /** Start accepting peers; returns the channel for the host's own local player. */
@@ -121,6 +122,7 @@ export class RoomHost {
     }
     const [hostSide, clientSide] = memPair();
     this.attach(hostSide, "local");
+    this.fillBots();
     this.absentTimer = window.setTimeout(() => {
       for (const p of [...this.players.values()]) if (!p.bot && !this.chans.has(p.id)) this.removePlayer(p.id);
     }, 10000);
@@ -169,7 +171,6 @@ export class RoomHost {
       setTimeout(() => ch.close(), 500);
       return -1;
     }
-    // make room for a human by kicking a bot if needed
     const pid = this.nextId++;
     const info: PlayerInfo = {
       id: pid,
@@ -190,6 +191,8 @@ export class RoomHost {
       this.broadcast({ t: "roster", players: this.playerList(), scores: this.sim.scores() });
       this.chat("", `${info.name} joined the match`);
     } else this.chat("", `${info.name} joined`);
+    this.fillBots();
+    this.trimBots(); // a bot gives its place to a human
     return pid;
   }
 
@@ -244,8 +247,9 @@ export class RoomHost {
       this.sim.removePlayer(pid);
       this.broadcast({ t: "roster", players: this.playerList(), scores: this.sim.scores() });
     }
-    this.chat("", `${p.name} left`);
+    if (!p.bot) this.chat("", `${p.name} left`);
     this.broadcastRoom();
+    if (!p.bot) this.fillBots();
   }
 
   private smallerTeam(): 0 | 1 {
@@ -255,7 +259,57 @@ export class RoomHost {
     return a <= b ? 0 : 1;
   }
 
-  private addBot() {
+  /** tutorial: an AI pilot standing at (x, z), half dead and half armed (HostSim.placeBot); its id */
+  tutorialBot(x: number, z: number): number {
+    const sim = this.sim;
+    if (!sim) return -1;
+    const b = GAME.tutorial.bot;
+    const pid = this.nextId++;
+    const info: PlayerInfo = { id: pid, name: "[AI] TARGET", team: 1, ready: true, loadout: sanitizeLoadout({ chassis: b.chassis, weapons: b.weapons }), host: false, bot: true };
+    this.players.set(pid, info);
+    sim.addPlayer(info);
+    sim.placeBot(pid, x, z, b.share);
+    this.broadcast({ t: "roster", players: this.playerList(), scores: sim.scores() });
+    return pid;
+  }
+
+  /** the host adds an AI pilot to a custom room that has not started yet */
+  addAI() {
+    if (this.phase !== "lobby" || this.settings.fixed || this.players.size >= this.settings.maxPlayers) return;
+    this.joinBot();
+  }
+
+  /** ... or takes one out again */
+  removeAI(pid: number) {
+    if (this.phase === "lobby" && !this.settings.fixed && this.players.get(pid)?.bot) this.removePlayer(pid);
+  }
+
+  /** a public room is topped up with AI pilots to `publicPilots`; they make way as humans come (docs/netcode.md) */
+  private fillBots() {
+    if (!this.settings.fixed || this.closed) return;
+    const all = [...this.players.values()];
+    const bots = all.filter((p) => p.bot);
+    const want = Math.max(0, Math.min(GAME.publicPilots, this.settings.maxPlayers) - (all.length - bots.length));
+    for (let i = bots.length; i < want; i++) this.joinBot();
+    for (const p of bots.slice(want)) this.removePlayer(p.id);
+  }
+
+  private trimBots() {
+    const bots = [...this.players.values()].filter((p) => p.bot);
+    while (this.players.size > this.settings.maxPlayers && bots.length) this.removePlayer(bots.pop()!.id);
+  }
+
+  /** a bot arriving in a room that is already up: into the running match, and everyone is told */
+  private joinBot() {
+    const info = this.addBot();
+    if (this.sim) {
+      this.sim.addPlayer(info);
+      this.broadcast({ t: "roster", players: this.playerList(), scores: this.sim.scores() });
+    }
+    this.broadcastRoom();
+  }
+
+  private addBot(): PlayerInfo {
     const pid = this.nextId++;
     const c = CHASSIS[pid % CHASSIS.length];
     const loadout = sanitizeLoadout({
@@ -267,15 +321,19 @@ export class RoomHost {
         return opts[Math.floor(Math.random() * opts.length)].id;
       }),
     });
-    this.players.set(pid, {
+    const taken = new Set([...this.players.values()].map((p) => p.name));
+    const name = BOT_NAMES.map((n) => `[AI] ${n}`).find((n) => !taken.has(n)) ?? `[AI] ${BOT_NAMES[pid % BOT_NAMES.length]}`;
+    const info: PlayerInfo = {
       id: pid,
-      name: `[AI] ${BOT_NAMES[pid % BOT_NAMES.length]}`,
+      name,
       team: this.smallerTeam(),
       ready: true,
       loadout,
       host: false,
       bot: true,
-    });
+    };
+    this.players.set(pid, info);
+    return info;
   }
 
   // ------------------------------------------------------------ host actions
@@ -290,6 +348,7 @@ export class RoomHost {
     next.scoreLimit = 0;
     next.timeLimit = Math.max(60, Math.min(3600, Math.round(next.timeLimit)));
     this.settings = next;
+    this.trimBots();
     this.broadcastRoom();
   }
 
@@ -304,6 +363,7 @@ export class RoomHost {
       mode: this.settings.mode,
       scoreLimit: this.settings.scoreLimit,
       timeLimit: this.settings.timeLimit,
+      tutorial: this.tutorial,
     });
     this.sim = sim;
     for (const p of this.players.values()) sim.addPlayer(p);

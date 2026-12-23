@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { prof } from "../core/profiler";
 import type { App, Scene } from "../core/app";
 import { h, showLoading, toast } from "../core/dom";
+import { credits, dressed, earn } from "../core/wardrobe";
+import { matchReward } from "../content/cosmetics";
 import { session } from "../core/session";
 import { saveSettings, settings } from "../core/settings";
 import { GAME } from "../content/data";
@@ -31,6 +33,8 @@ import { TouchControls } from "../game/TouchControls";
 import { isTouch } from "../core/touch";
 import { LOW } from "../core/quality";
 import { Bench, type BenchResult } from "../game/Bench";
+import { Tutorial } from "../game/Tutorial";
+import { sanitizeLoadout } from "../content/loadout";
 
 // Remote mechs are drawn this many ticks in the past (relative to the newest snapshot arrival times),
 // adapted to measured arrival jitter: 2 snapshot intervals (survives one lost snapshot) + jitter margin.
@@ -82,6 +86,8 @@ export class GameScene implements Scene {
   private deployed = false;
   /** the presets on the first-deploy menu */
   private menuStage: PresetStage | null = null;
+  /** the tutorial, when this match is one (game/Tutorial.ts) */
+  private tut: Tutorial | null = null;
   /** the benchmark flight, while it runs (game/Bench.ts) */
   private bench: Bench | null = null;
   /** live raid score per pilot, from every snapshot */
@@ -155,6 +161,7 @@ export class GameScene implements Scene {
     private app: App,
     private client: RoomClient,
     private init: MatchInit,
+    private tutorial = false,
   ) {
     this.me = init.you;
   }
@@ -225,6 +232,23 @@ export class GameScene implements Scene {
       }),
     );
     if (import.meta.env.DEV) Object.assign(window, { __game: this, __session: session });
+    if (this.tutorial) {
+      this.tut = new Tutorial(this.hud.root, {
+        camera: this.camera,
+        size: () => [this.app.width, this.app.height],
+        me: () => ({ x: this.st.x, y: this.st.y, z: this.st.z, yaw: this.camYaw }),
+        sim: () => session.host?.sim ?? null,
+        host: () => session.host,
+        ability: () => (this.myChassis.ability ? { name: this.myChassis.ability.name, used: this.st.jumpCd > 0 } : null),
+        myId: this.me,
+        activeGroup: () => this.activeGroup,
+        weapons: () => this.weapons,
+        damaged: () => needsRepair(this.myChassis, this.status.get(this.me)?.hp ?? this.myChassis.hp, this.weapons),
+        touch: isTouch,
+        swapFire: () => settings.swapFire,
+        onDone: () => this.input.unlock(),
+      });
+    }
     // pilots enter undeployed: the menu is the first deploy, with the presets to pick from. Deploy is also the
     // gesture pointer lock (or, on touch, fullscreen / landscape lock) needs
     this.showMenu();
@@ -480,6 +504,7 @@ export class GameScene implements Scene {
   }
 
   private onEnd(msg: Extract<HostMsg, { t: "end" }>) {
+    if (this.ended) return; // paid once
     this.ended = true;
     this.syncScores(msg.scores);
     this.teamScores = msg.teamScores;
@@ -488,6 +513,9 @@ export class GameScene implements Scene {
     rows.sort((a, b) => (this.init.mode === "raid" ? b.score - a.score : 0) || b.kills - a.kills || a.deaths - b.deaths);
     const raid = this.init.mode === "raid";
     this.hideDeathUi();
+    const mine = rows.findIndex((r) => r.me);
+    const pay = this.tutorial || mine < 0 ? 0 : matchReward(rows[mine].score, mine === 0, session.practice);
+    earn(pay);
     const badges = medals(rows);
     const next = h("span", { class: "lamp warn" }, "");
     this.hud.overlay(
@@ -510,7 +538,7 @@ export class GameScene implements Scene {
           h("tr", null, h("th", null, "Pilot"), raid ? h("th", null, "Score") : null, h("th", null, "K"), h("th", null, "D"), h("th", null, "DMG")),
           ...rows.map((r) => h("tr", { class: r.me ? "me" : "" }, h("td", null, r.name), raid ? h("td", null, r.score) : null, h("td", null, r.kills), h("td", null, r.deaths), h("td", null, r.damage))),
         ),
-        h("div", { class: "row end-foot" }, next, h("button", { class: "btn danger", onclick: () => void this.toTitle() }, "Leave")),
+        h("div", { class: "row end-foot" }, next, h("span", { class: "mono credits" }, `+${pay} CR · ${credits()} CR`), h("button", { class: "btn danger", onclick: () => void this.toTitle() }, "Leave")),
       ),
     );
     // the host starts the next match after the same wait; its "start" replaces this scene
@@ -586,6 +614,12 @@ export class GameScene implements Scene {
     const jump = this.input.consumeJump() ? F_JUMP : 0;
     const reload = this.input.consumeReload();
     const repair = this.input.consumeRepair() && !this.ended ? F_REPAIR : 0;
+    // before the tick below starts the reload: the tutorial asks what the weapons were when the button was pressed
+    if (this.tut && this.alive) {
+      if (reload && this.input.locked) this.tut.pressedReload();
+      if (btn & activeBtn) this.tut.pressedActiveFire(this.activeGroup);
+      if (btn & allBtn) this.tut.pressedAllFire();
+    }
     // quantized exactly like the wire, so prediction matches what the host simulates
     const cmd: InputCmd = quantizeCmd({
       s: this.seq++,
@@ -637,6 +671,7 @@ export class GameScene implements Scene {
     prof.time("remotes", () => this.updateRemotes(dt));
     prof.time("self", () => this.updateSelf(dt, alpha));
     prof.time("camera", () => (this.bench ? this.runBench(dt) : this.updateCamera()));
+    if (this.tut && this.alive) this.tut.update(dt);
     prof.time("tags", () => this.placeTags());
     prof.time("npcs", () => this.npcs.update(dt, this.camera, this.app.width, this.app.height));
     prof.time("numbers", () => this.nums.update(dt, this.camera, this.app.width, this.app.height));
@@ -949,6 +984,7 @@ export class GameScene implements Scene {
 
   /** the Esc menu; before the first deploy it also holds the presets, and its button deploys */
   private showMenu() {
+    if (this.tut && (!this.deployed || this.tut.done)) return this.showTutorialPanel();
     const first = !this.deployed;
     this.menuStage?.dispose();
     this.menuStage = first ? new PresetStage() : null;
@@ -1007,6 +1043,27 @@ export class GameScene implements Scene {
     );
   }
 
+  /** the tutorial's own first menu (no presets: the tutorial gives the mech) and its last */
+  private showTutorialPanel() {
+    const done = !!this.tut?.done;
+    this.hud.overlay(
+      h(
+        "div",
+        { class: "panel menu-panel" },
+        h("div", { class: "label" }, "Tutorial"),
+        done ? h("h1", null, "Complete") : null,
+        h("button", { class: "btn primary big", onclick: () => (done ? void this.toTitle() : this.firstDeploy()) }, done ? "Finish" : "Start"),
+        done ? null : h("button", { class: "btn small", onclick: () => void this.toTitle() }, "Leave"),
+      ),
+      true,
+    );
+  }
+
+  /** what a deploy sends: the pilot's selected preset, or the tutorial's mech */
+  private deployLoadout() {
+    return this.tut ? sanitizeLoadout(GAME.tutorial.loadout) : dressed(settings.slots[settings.selectedSlot]);
+  }
+
   // ------------------------------------------------------------ benchmark
 
   private startBench() {
@@ -1057,7 +1114,7 @@ export class GameScene implements Scene {
 
   /** into the arena for the first time, as the selected preset */
   private firstDeploy() {
-    this.client.send({ t: "respawn", loadout: settings.slots[settings.selectedSlot] });
+    this.client.send({ t: "respawn", loadout: this.deployLoadout() });
     this.input.lock();
   }
 
@@ -1096,7 +1153,7 @@ export class GameScene implements Scene {
 
   private deploy() {
     if (!this.deathUi || this.deathUi.deploy.disabled) return;
-    this.client.send({ t: "respawn", loadout: settings.slots[settings.selectedSlot] });
+    this.client.send({ t: "respawn", loadout: this.deployLoadout() });
     this.input.lock(); // the click is the gesture pointer lock needs
   }
 
@@ -1131,6 +1188,7 @@ export class GameScene implements Scene {
     this.unsubs.forEach((u) => u());
     this.input.dispose();
     this.hideDeathUi();
+    this.tut?.dispose();
     this.menuStage?.dispose();
     this.npcs.dispose();
     this.pickups.dispose();

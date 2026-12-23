@@ -80,7 +80,11 @@ Under the hardpoints in the hangar, what the whole build brings, so weapons are 
 
 ## Compare
 
-`/compare/weapons` and `/compare/mechs` (`src/ui/ComparePage.ts`): a plain page, no game, with the stats of the carousel (`src/ui/statDefs.ts`) in a table. A form on the left lists the items; a filter (name, class, type) narrows the list, `ADD` takes one, `ADD ALL MATCHING` takes everything that passes the filter, `CLEAR` empties the table, and the `✕` before a name in the table removes that item. Pressing a column header sorts by it (biggest first, again reverses, a third press clears; names go A to Z first). The first item added is the **reference**: every other cell is tinted green when it is better than the reference and red when worse (by the stat's `better` direction, stronger with the gap) and says the difference in percent. Pressing a name makes it the reference. The picked items live in the URL (`?ids=`), so a comparison can be shared.
+`/compare/weapons` and `/compare/mechs` (`src/ui/ComparePage.ts`): a plain page, no game, with the stats of the carousel (`src/ui/statDefs.ts`) in a table. A form on the left lists the items; a filter (name, class, type) narrows the list, `ADD` takes one, `ADD ALL MATCHING` takes everything that passes the filter, `CLEAR` empties the table, and the `✕` before a name in the table removes that item. Pressing a column header sorts by it (biggest first, again reverses, a third press clears; names go A to Z first). The first item added is the **reference**: every other cell is tinted green when it is better than the reference and red when worse (by the stat's `better` direction, stronger with the gap) and says the difference in percent. Pressing a name makes it the reference. The picked items live in the URL (`?ids=`), so a comparison can be shared. The deploy step writes a copy of the page at each of the two paths, so they open directly on a static host.
+
+## Faults
+
+When something breaks the pilot gets a panel over everything, never a blank or frozen screen: a title (`SYSTEM FAULT`, `STARTUP FAILED`, `LOAD FAILED`, `WEBGL UNAVAILABLE`, `GRAPHICS LOST`), the error text, `RELOAD` and `COPY DETAILS`. An error while running also offers `CONTINUE`, since the game may still work. `GRAPHICS LOST` goes away by itself if the browser gives the graphics context back. Refusals by the browser (pointer lock, fullscreen, clipboard) are only logged. Expected failures (no room, host unreachable) stay toasts. Code: `src/core/errors.ts`; `report` there is the one place a crash reporter would hook into (there is none yet).
 
 ## Preset choice
 
@@ -105,7 +109,7 @@ There is no preset screen. The five presets are simply there, in the hangar, on 
 - **Top strip:** a segmented readout of mode, score, **your damage dealt this match** and time. Damage updates the instant a hit lands, same as the hit marker, so you can see it climb live, not just at the scoreboard or match end.
 - **Kill feed:** monospace lines at the top right.
 - **Scoreboard (Tab):** pilot, mech, score (raid), kills, deaths, damage dealt.
-- **Match over:** winner, then up to three **callouts** (top damage, top kills, best K/D — only shown if someone actually earned them) above the full results table. Terse labelled readouts, not icons or coloured badges, to match the rest of the HUD.
+- **Match over:** the credits earned and the new total, the winner, then up to three **callouts** (top damage, top kills, best K/D — only shown if someone actually earned them) above the full results table. Terse labelled readouts, not icons or coloured badges, to match the rest of the HUD.
 - **First deploy:** a pilot enters a match undeployed, with the camera circling high over the arena. The menu is titled `DEPLOY` and holds the preset choice (above) and `DEPLOY`, which sends the pilot in as the selected preset (and grabs the mouse). Clicks on it don't grab the mouse. Once deployed, Esc gives the usual menu.
 - **Redeploy panel:** when destroyed, a panel replaces the cross: the timer (`REDEPLOY n`, then `READY`), the preset choice (above) and `DEPLOY`, locked until the timer is out. The panel also keeps clicks from grabbing the mouse.
 - **Effects strip** above the console: `SLOW`, `MARKED`, and a self-repair's progress (`CHARGE 40%`, then `REPAIR 60%`, percent of the way to full repair) with a filling bar under the word. A barrier shows as a bubble round the mech and its ammo on the weapon list; stowed weapons read `STOWED`.
@@ -149,7 +153,7 @@ A developer overlay, not part of the cockpit: `F3` toggles it, so does the in-ga
    - No taglines, role subtitles ("Light Scout"), flavour text, or small explanatory lines under a name.
 2. **Data over prose.** Show facts as labelled values, stats, bars or lamps (`MAP  Highlands`, `PILOTS 3/8`), not sentences.
 3. **Short uppercase nouns** for labels and states: `RELOAD`, `OVERHEAT`, `RANGE`, `READY`, `LIVE`.
-4. **No hints or tutorial sentences in the main UI.** Controls are listed only in the in-game menu, as key/action pairs.
+4. **No hints or tutorial sentences in the main UI.** Controls are listed only in the in-game menu, as key/action pairs. The one exception is the [tutorial](tutorial.md), whose lines are short uppercase instructions.
 5. **Terse system messages:** `ROOM FULL`, `CODE COPIED`, `CONNECTING ABC12`, `RIGHT SHOULDER WEAPON OFFLINE`.
 
 ## Decisions

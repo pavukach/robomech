@@ -1,6 +1,8 @@
 import type { App, Scene } from "../core/app";
 import { h } from "../core/dom";
 import { currentLoadout, saveSettings, settings } from "../core/settings";
+import { credits, dressed, owns, skinOf, wear } from "../core/wardrobe";
+import { itemAt, itemsFor, paint, placesOf, priceAt, sanitizeSkin, type Place } from "../content/cosmetics";
 import { session } from "../core/session";
 import { GAME } from "../content/data";
 import { CHASSIS, chassis } from "../content/mechs";
@@ -15,8 +17,11 @@ import { damageCurve } from "../ui/damageCurve";
 import { mechPiece, PresetRail } from "../ui/presets";
 import { summaryView } from "../ui/loadoutSummary";
 
-function weaponPiece(id: string): Showpiece {
-  const m = new WeaponModel(weapon(id));
+/** the turntable angle that shows a decal place first */
+const DECAL_YAW: Record<string, number> = { "decal:back": Math.PI, "decal:larm": -Math.PI / 2, "decal:rarm": Math.PI / 2 };
+
+function weaponPiece(id: string, coat?: string): Showpiece {
+  const m = new WeaponModel(weapon(id), paint(coat));
   m.root.scale.setScalar(2.2 / GAME.weaponScale); // framed as before weapons grew
   return {
     root: m.root,
@@ -36,6 +41,9 @@ export class HangarScene implements Scene {
   private right = h("div", { class: "col hangar-right" });
   private root = h("div", { class: "screen hangar" });
   private carousel: CarouselOverlay<string> | null = null;
+  /** what the panel edits: the loadout, or what the mech wears */
+  private view: "loadout" | "paint" = "loadout";
+  private creditsEl = h("span", { class: "mono credits" });
 
   constructor(
     private app: App,
@@ -48,7 +56,7 @@ export class HangarScene implements Scene {
   }
 
   enter() {
-    this.root.append(h("div", { class: "topbar" }, h("h1", null, "Hangar"), h("button", { class: "btn", onclick: () => this.back() }, "Back")), this.right, this.rail.el);
+    this.root.append(h("div", { class: "topbar" }, h("h1", null, "Hangar"), this.creditsEl, h("button", { class: "btn", onclick: () => this.back() }, "Back")), this.right, this.rail.el);
     this.app.ui.append(this.root);
     this.render();
   }
@@ -56,8 +64,21 @@ export class HangarScene implements Scene {
   private render() {
     const lo = currentLoadout();
     const c = chassis(lo.chassis);
+    this.creditsEl.textContent = `${credits()} CR`;
+    const tabs = h(
+      "div",
+      { class: "row hangar-tabs" },
+      ...(["loadout", "paint"] as const).map((v) =>
+        h("button", { class: `chip ${v === this.view ? "sel" : ""}`, onclick: () => ((this.view = v), this.render()) }, v),
+      ),
+    );
+    if (this.view === "paint") {
+      this.right.replaceChildren(tabs, this.paintPanel(lo));
+      return;
+    }
 
     this.right.replaceChildren(
+      tabs,
       h(
         "div",
         { class: "panel" },
@@ -101,6 +122,69 @@ export class HangarScene implements Scene {
     );
   }
 
+  private paintPanel(lo: Loadout) {
+    const c = chassis(lo.chassis);
+    const skin = skinOf(c.id) ?? {};
+    const row = (p: Place) =>
+      h(
+        "div",
+        { class: "mount place" },
+        h("span", { class: "mount-name" }, p.name),
+        h("button", { class: "btn weapon-btn", onclick: () => this.pickItem(p) }, itemAt(p, skin[p.id])?.name ?? (p.kind === "decal" ? "None" : "Stock")),
+      );
+    const places = placesOf(c.id);
+    const of = (kind: Place["kind"]) => places.filter((p) => p.kind === kind).map(row);
+    return h(
+      "div",
+      { class: "panel" },
+      h("div", { class: "label" }, c.name),
+      ...of("body"),
+      h("div", { class: "label sub" }, "Hardpoints"),
+      ...of("gun"),
+      h("div", { class: "label sub" }, "Decals"),
+      ...of("decal"),
+    );
+  }
+
+  /** choose (and buy) what one place of the mech wears */
+  private pickItem(p: Place) {
+    const lo = currentLoadout();
+    const id = lo.chassis;
+    const cur = skinOf(id)?.[p.id] ?? "";
+    const gun = p.kind === "gun" ? lo.weapons[chassis(id).mounts.findIndex((m) => `gun:${m.id}` === p.id)] : null;
+    const none = p.kind === "decal" ? "None" : "Stock";
+    const items = [
+      { value: "", name: none, stats: {} },
+      ...itemsFor(p).map((it) => {
+        const price = priceAt(p, it);
+        const own = owns(id, p, it.id);
+        return {
+          value: it.id,
+          name: it.name,
+          stats: {},
+          facts: [own ? ["Owned", "Yes"] : ["Price", `${price} CR`], ["Credits", `${credits()} CR`]] as [string, string][],
+          action: own ? undefined : `Buy ${price} CR`,
+          disabled: own || price <= credits() ? undefined : `${price} CR`,
+        };
+      }),
+    ];
+    this.openCarousel({
+      title: `${chassis(id).name} · ${p.name}`,
+      items,
+      index: Math.max(0, items.findIndex((x) => x.value === cur)),
+      equipped: items.find((x) => x.value === cur) ?? items[0],
+      stats: [],
+      yaw: DECAL_YAW[p.id],
+      // a weapon is shown alone, big enough to see its paint; an unpainted one takes the mech's
+      build: (item) => (gun ? weaponPiece(gun, item || skinOf(id)?.body) : mechPiece({ ...lo, skin: sanitizeSkin(id, { ...skinOf(id), [p.id]: item }) ?? {} })),
+      onPick: (item) => {
+        wear(id, p, item || null);
+        this.rail.refresh();
+        this.render();
+      },
+    });
+  }
+
   private openCarousel(o: ConstructorParameters<typeof CarouselOverlay<string>>[1]) {
     this.carousel?.close();
     this.rail.keys = false;
@@ -132,7 +216,7 @@ export class HangarScene implements Scene {
       index: Math.max(0, list.findIndex((w) => w.id === cur?.id)),
       equipped: cur ? weaponItem(cur) : null,
       stats: WEAPON_STATS,
-      build: weaponPiece,
+      build: (id) => weaponPiece(id),
       chart: (id, eq) => (fires(weapon(id)) ? damageCurve(weapon(id), weaponOrNull(eq)) : null),
       onPick: (id) => {
         lo.weapons[i] = id;
@@ -167,7 +251,7 @@ export class HangarScene implements Scene {
   private async back() {
     this.carousel?.close();
     if (this.returnTo === "lobby" && session.client) {
-      session.client.send({ t: "loadout", loadout: currentLoadout() });
+      session.client.send({ t: "loadout", loadout: dressed(currentLoadout()) });
       const { LobbyScene } = await import("./LobbyScene");
       void this.app.go(new LobbyScene(this.app));
     } else {

@@ -1,6 +1,9 @@
 import { RAID } from "../content/npcs";
+import { GAME } from "../content/data";
+import { sanitizeLoadout } from "../content/loadout";
 import { randomCode } from "./rng";
 import { currentLoadout, settings } from "./settings";
+import { dressed } from "./wardrobe";
 import { RoomHost } from "../net/RoomHost";
 import { RoomClient } from "../net/RoomClient";
 import { createClientTransport, createDirectory, createHostTransport, openPublic, type ClientTransport, type HostTransport } from "../net/transport";
@@ -45,7 +48,7 @@ class Session {
       const [ch] = await Promise.all([host.open(), directoryReady]);
       this.host = host;
       this.client = new RoomClient(ch, true);
-      this.client.join(settings.name, currentLoadout());
+      this.client.join(settings.name, dressed(currentLoadout()));
       if (conflict) setTimeout(yieldRoom, 0); // after the caller has wired up close listeners
       else if (rs.fixed) {
         // a public room has no lobby: its match starts at once and restarts when it ends, others join it live
@@ -128,7 +131,7 @@ class Session {
     const c = new RoomClient(ch, false);
     this.client = c;
     c.onLost = () => this.handoff(c);
-    c.join(settings.name, currentLoadout());
+    c.join(settings.name, dressed(currentLoadout()));
     return c;
   }
 
@@ -143,7 +146,7 @@ class Session {
       const r = await t.handoff(10000);
       if (this.client !== c) return false; // left meanwhile
       if ("ch" in r) {
-        c.rebind(r.ch, false, settings.name, currentLoadout());
+        c.rebind(r.ch, false, settings.name, dressed(currentLoadout()));
         return true;
       }
       this.transport = null;
@@ -154,7 +157,7 @@ class Session {
       const host = new RoomHost(c.room?.code ?? "", rs, r.host, directory);
       this.host = host;
       try {
-        c.rebind(await host.resume(c), true, settings.name, currentLoadout());
+        c.rebind(await host.resume(c), true, settings.name, dressed(currentLoadout()));
       } catch (e) {
         host.close();
         this.host = null;
@@ -166,23 +169,24 @@ class Session {
     }
   }
 
-  async startPractice(map: string, bots: number): Promise<RoomClient> {
+  /** `tutorial`: the tutorial's map and mech (docs/tutorial.md), no waves, no bots, a match that does not run out */
+  async startPractice(map: string, bots: number, tutorial = false): Promise<RoomClient> {
     this.leave();
     const rs: RoomSettings = {
-      name: "Practice",
+      name: tutorial ? "Tutorial" : "Practice",
       mode: "raid",
       map,
       maxPlayers: 1,
       public: false,
       scoreLimit: 0,
-      timeLimit: RAID.duration,
+      timeLimit: tutorial ? 3600 : RAID.duration,
     };
-    const host = new RoomHost("PRACTICE", rs, null, null, bots);
+    const host = new RoomHost("PRACTICE", rs, null, null, tutorial ? 0 : bots, tutorial);
     const ch = await host.open();
     this.host = host;
     this.practice = true;
     this.client = new RoomClient(ch, true);
-    this.client.join(settings.name, currentLoadout());
+    this.client.join(settings.name, tutorial ? sanitizeLoadout(GAME.tutorial.loadout) : dressed(currentLoadout()));
     // wait for welcome before starting
     await new Promise((r) => setTimeout(r, 30));
     await host.startMatch();

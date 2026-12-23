@@ -11,6 +11,8 @@ export interface GameData {
   respawnTime: number;
   /** seconds between a match ending (the score screen) and the next one starting in the same room */
   nextMatch: number;
+  /** a public room is topped up with AI pilots to this many pilots in all */
+  publicPilots: number;
   /** default damage multiplier at max range */
   minFalloff: number;
   /** speed multiplier while slowed (IC-S) */
@@ -38,6 +40,23 @@ export interface GameData {
   /** weapon hit box per class: half width and height (m), and how far it reaches behind the hardpoint; the front is the muzzle (docs/combat.md#damage) */
   weaponBox: Record<"light" | "medium" | "heavy", { half: number[]; back: number }>;
   pitchDeg: { min: number; max: number };
+  /** the tutorial (docs/tutorial.md): its map, the mech it gives (groups are bitmasks: 1 = group 1, 2 = group 2), the look markers
+   *  as [yaw, pitch] degrees from where the pilot faces and how far away they hang, how close to the camera's dot (degrees) counts as
+   *  looking at one, the distances (m) of the two targets and of the walk, how close to the marker arrives, and the share of torso and legs HP the repair step takes */
+  tutorial: {
+    map: string;
+    loadout: { chassis: string; weapons: string[]; groups: number[] };
+    /** the AI pilot of the last step: its mech, and the share of its HP it has left (every second weapon is offline) */
+    bot: { chassis: string; weapons: string[]; share: number };
+    marks: [number, number][];
+    markRange: number;
+    aimDeg: number;
+    farTarget: number;
+    nearTarget: number;
+    walk: number;
+    arrive: number;
+    hurt: number;
+  };
   /** shots converge on the aim point while the torso is within fullDeg of the camera, not at all beyond noneDeg */
   converge: { fullDeg: number; noneDeg: number; minDist: number };
   rewindMaxTicks: number;
@@ -56,7 +75,7 @@ export interface QualityTier {
   debris: number;
 }
 
-export const GAME: GameData = gameJson;
+export const GAME: GameData = gameJson as GameData;
 
 export interface DestructionData {
   damageScale: number;

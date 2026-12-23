@@ -2,11 +2,12 @@
  * Dev-only model viewer: `npm run dev`, open /models.html. Edits to src/models/ hot-reload.
  * Query: show=mechs|weapons|npcs|pickups|<chassis id>, ids=<id,id,...> (only these weapons / NPCs), w=<n> (n-th weapon of each class on the mechs),
  * walk=1, mode=1 (rolled up / second weapon set / sieged / turbo on), burst=1 (ability at work: jets), repair=1|2 (drones: charging,
- * repairing), slow=1, pitch=<rad>, yaw=<deg>, dead=1, cam=<deg> (camera orbit angle), zoom=<x>.
+ * repairing), slow=1, paint=<paint id>, decal=<decal id> (worn everywhere), pitch=<rad>, yaw=<deg>, dead=1, cam=<deg> (camera orbit angle), zoom=<x>.
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CHASSIS, chassis, MECH_SCALE as K } from "../content/mechs";
+import { placesOf, sanitizeSkin } from "../content/cosmetics";
 import { GAME } from "../content/data";
 import { WEAPONS, weaponsForClass, type MountClass } from "../content/weapons";
 import { MechModel, PLAYER_COLORS, WeaponModel } from "../render/MechModel";
@@ -48,7 +49,8 @@ function loadoutFor(id: string) {
     const list = weaponsForClass(cls);
     return list[wi % list.length]?.id ?? null;
   };
-  return { chassis: c.id, weapons: c.mounts.map((m) => pick(m.cls)), groups: c.mounts.map((m) => m.group) };
+  const skin = sanitizeSkin(c.id, Object.fromEntries(placesOf(c.id).map((p) => [p.id, q.get(p.kind === "decal" ? "decal" : "paint")])));
+  return { skin, chassis: c.id, weapons: c.mounts.map((m) => pick(m.cls)), groups: c.mounts.map((m) => m.group) };
 }
 
 let size = 8;

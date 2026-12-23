@@ -21,11 +21,13 @@
 | `docs/mechs.md` | `src/content/mechs.ts`, `src/sim/movement.ts`, `data/mechs.json` |
 | `docs/weapons.md` | `src/content/weapons.ts`, `src/sim/weaponState.ts`, `src/sim/shots.ts`, `src/render/Effects.ts`, `data/weapons.json` |
 | `docs/raid.md` | `src/sim/Raid.ts`, `src/sim/npcBoxes.ts`, `src/content/npcs.ts`, `src/render/Npcs.ts`, `src/models/npcs.ts`, `data/npcs.json`, `data/raid.json` |
+| `docs/cosmetics.md` | `src/content/cosmetics.ts`, `src/core/wardrobe.ts`, `src/render/paint.ts`, `src/render/decals.ts`, the paint view in `src/scenes/HangarScene.ts`, the payout in `GameScene.onEnd`, `data/cosmetics.json` |
 | `docs/models.md` | `src/models/*`, `src/render/MechModel.ts` |
 | `docs/combat.md` | `src/sim/HostSim.ts`, `src/sim/shots.ts` (`weaponAim`), `src/scenes/GameScene.ts` |
 | `docs/destruction.md` | `scripts/bake/*`, `src/content/maps.ts`, `src/content/mapfile.ts`, `src/content/relief.ts`, `src/content/world.ts`, `src/sim/physics.ts`, destruction in `src/sim/HostSim.ts`, `src/render/MapRender.ts`, `src/render/Debris.ts`, `data/destruction.json` |
-| `docs/netcode.md` | `src/net/*`, `src/content/rooms.ts`, `src/core/session.ts`, lag compensation in `HostSim.ts` |
-| `docs/ui-design.md` | `src/game/Hud.ts`, `src/style.css`, `src/ui/*` (compare page: `src/ui/ComparePage.ts`), `src/core/profiler.ts` |
+| `docs/netcode.md` | `public/sw.js`, `src/net/*` (AI pilots: `RoomHost`, `src/sim/Bot.ts`, lobby controls in `src/scenes/LobbyScene.ts`), `src/content/rooms.ts`, `src/core/session.ts`, lag compensation in `HostSim.ts` |
+| `docs/tutorial.md` | `src/game/Tutorial.ts`, the offer in `src/scenes/TitleScene.ts`, `Raid.spawnTarget`, `HostSim.hurt` and `placeBot`, `RoomHost.tutorialBot`, `Bot.still`, `tutorial` in `data/game.json` |
+| `docs/ui-design.md` | `src/game/Hud.ts`, `src/style.css`, `src/ui/*` (compare page: `src/ui/ComparePage.ts`), `src/core/profiler.ts`, `src/core/errors.ts` |
 
 Changing the wire format means changing `src/net/protocol.ts` and `src/net/codec.ts` together, and the Wire format section of `docs/netcode.md`.
 
@@ -43,4 +45,5 @@ Changing the wire format means changing `src/net/protocol.ts` and `src/net/codec
 - Destruction fragments are client-only and cosmetic: they must never block mechs or shots (collision groups in `src/sim/physics.ts`).
 - State the client predicts (movement, torso yaw, weapon state) travels in the snapshot's `me` part at full precision. Everything else may be quantized.
 - UI copy rules are in `docs/ui-design.md`: names, not descriptions; short uppercase nouns; no tutorial text in the main UI.
-- The repo has no commits yet. Don't commit unless asked.
+- Don't commit unless asked. A push to `main` builds and deploys to GitHub Pages (`.github/workflows/pages.yml`).
+- Failures reach the pilot through `src/core/errors.ts` (`fault`, `report`); don't add separate error screens.

@@ -31,6 +31,11 @@ jobs:
         id: pages
       - run: npm ci
       - run: npm run build -- --base "${{ steps.pages.outputs.base_path }}/"
+      # Pages serves files only: give each in-app route its own copy of the page (docs/ui-design.md#compare)
+      - run: |
+          for route in compare/weapons compare/mechs; do
+            mkdir -p "dist/$route" && cp dist/index.html "dist/$route/index.html"
+          done
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

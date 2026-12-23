@@ -1,6 +1,7 @@
 import type { App, Scene } from "../core/app";
 import { h, showLoading, toast } from "../core/dom";
 import { saveSettings, settings } from "../core/settings";
+import { dressed } from "../core/wardrobe";
 import { session } from "../core/session";
 import { CHASSIS, MECH_SCALE as K } from "../content/mechs";
 import { MAPS } from "../content/maps";
@@ -9,6 +10,7 @@ import { Showroom } from "../render/Showroom";
 import { netMode, warmUp } from "../net/transport";
 import { sanitizeLoadout } from "../content/loadout";
 import { stepper } from "../ui/stepper";
+import { GAME } from "../content/data";
 
 export class TitleScene implements Scene {
   /** a menu: 30 frames a second is plenty */
@@ -22,7 +24,7 @@ export class TitleScene implements Scene {
   enter() {
     CHASSIS.forEach((c, i) => {
       const lo = settings.slots.find((l) => l.chassis === c.id) ?? sanitizeLoadout({ chassis: c.id });
-      const m = new MechModel(c, lo, PLAYER_COLORS[i]);
+      const m = new MechModel(c, dressed(lo), PLAYER_COLORS[i]);
       const x = (i - 1) * 6.5 * K;
       m.update({ x, y: 0, z: (i === 1 ? 1 : -1) * K, legYaw: (-x * 0.06) / K, torsoYaw: (-x * 0.06) / K, pitch: 0 }, 0, 0);
       this.room.stage.add(m.root);
@@ -38,19 +40,42 @@ export class TitleScene implements Scene {
     const mapSel = h("select", { class: "input" }, ...MAPS.map((m) => h("option", { value: m.id }, m.name))) as HTMLSelectElement;
     const bots = h("input", { class: "input small", type: "number", min: "0", max: "7", value: "3" }) as HTMLInputElement;
 
-    const practice = async () => {
+    const practice = async (tutorial = false) => {
       // the host loads and builds the map before the match starts
       const done = await showLoading();
       try {
-        const client = await session.startPractice(mapSel.value, Math.max(0, Math.min(7, Number(bots.value) || 0)));
+        const client = tutorial ? await session.startPractice(GAME.tutorial.map, 0, true) : await session.startPractice(mapSel.value, Math.max(0, Math.min(7, Number(bots.value) || 0)));
         const init = client.lastInit ?? (await new Promise((r) => (client.onStart = r)));
         const { GameScene } = await import("./GameScene");
         done();
-        await this.app.go(new GameScene(this.app, client, init as never));
+        await this.app.go(new GameScene(this.app, client, init as never, tutorial));
       } catch (e) {
         done();
         toast(String((e as Error).message ?? e), "error");
       }
+    };
+
+    // the first launch offers the tutorial once; after that it is the menu's button (docs/tutorial.md)
+    const offer = () => {
+      const answer = (start: boolean) => {
+        settings.tutorial = true;
+        saveSettings();
+        modal.remove();
+        if (start) void practice(true);
+      };
+      const modal = h(
+        "div",
+        { class: "screen tut-offer" },
+        h(
+          "div",
+          { class: "panel tut-offer-panel" },
+          h("div", { class: "label" }, "Tutorial"),
+          h("p", { class: "tut-offer-text" }, "Pass this quick tutorial to make sure you are familiar with controls and basic gameplay."),
+          h("button", { class: "btn primary big", onclick: () => answer(true) }, "Start tutorial"),
+          h("button", { class: "btn small tut-skip", onclick: () => answer(false) }, "Skip tutorial"),
+        ),
+      );
+      this.app.ui.append(modal);
     };
 
     // Play Online: no room to choose: join a running public match or open one (session.quickPlay)
@@ -136,7 +161,8 @@ export class TitleScene implements Scene {
             },
             "Hangar",
           ),
-          h("div", { class: "practice" }, mapSel, h("button", { class: "btn", onclick: practice }, "Practice"), h("span", { class: "label" }, "AI"), stepper(bots)),
+          h("button", { class: "btn small tutorial-replay", onclick: () => void practice(true) }, "Tutorial"),
+          h("div", { class: "practice" }, mapSel, h("button", { class: "btn", onclick: () => void practice() }, "Practice"), h("span", { class: "label" }, "AI"), stepper(bots)),
           h(
             "details",
             { class: "settings" },
@@ -150,6 +176,7 @@ export class TitleScene implements Scene {
         h("div", { class: "status-line" }, h("span", { class: `lamp ${mode === "netlib" ? "on" : "warn"}` }, mode === "netlib" ? "Net online" : "Net local")),
       ),
     );
+    if (!settings.tutorial) offer();
   }
 
   update(dt: number) {

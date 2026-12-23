@@ -58,6 +58,8 @@ export interface Npc {
   orbitT: number;
   /** seconds it has been pushing against something without getting anywhere */
   blocked: number;
+  /** tutorial target: stands where it was put */
+  still: boolean;
   /** its poses over the last few ticks, for lag compensation (a pilot's shot meets it where that pilot saw it) */
   hist: (NpcPose & { tick: number })[];
 }
@@ -130,7 +132,8 @@ export class Raid {
 
   step(): void {
     this.wave -= DT;
-    if (this.wave <= 0) {
+    // the tutorial has no waves: its targets are put there by hand (`spawnTarget`)
+    if (this.wave <= 0 && !this.sim.cfg.tutorial) {
       this.wave = RAID.waveInterval;
       this.spawnWave();
     }
@@ -239,10 +242,25 @@ export class Raid {
       orbit: Math.random() < 0.5 ? 1 : -1,
       orbitT: 1 + Math.random() * 3,
       blocked: 0,
+      still: false,
       hist: [],
     };
     this.npcs.set(id, n);
     if (fly) this.land(n);
+    return n;
+  }
+
+  /** tutorial: a harmless NPC (`hauler`, or the bulky `dummy`) that stands still on the ground at (x, z) */
+  spawnTarget(x: number, z: number, type: "hauler" | "dummy" = "hauler"): Npc {
+    const n = this.spawnNpc(
+      NPCS.findIndex((t) => t.id === type),
+      x,
+      z,
+    );
+    n.y = this.sim.groundY(x, z);
+    n.dropping = false;
+    n.still = true;
+    this.land(n);
     return n;
   }
 
@@ -303,6 +321,7 @@ export class Raid {
 
   private stepNpc(n: Npc): void {
     const t = n.type;
+    if (n.still) return;
     if (n.dropping) {
       n.y -= RAID.fallSpeed * DT;
       const g = this.sim.groundY(n.x, n.z);
