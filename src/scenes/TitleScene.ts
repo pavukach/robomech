@@ -11,6 +11,7 @@ import { netMode, warmUp } from "../net/transport";
 import { sanitizeLoadout } from "../content/loadout";
 import { stepper } from "../ui/stepper";
 import { GAME } from "../content/data";
+import { isTouch } from "../core/touch";
 
 export class TitleScene implements Scene {
   /** a menu: 30 frames a second is plenty */
@@ -41,6 +42,9 @@ export class TitleScene implements Scene {
     const bots = h("input", { class: "input small", type: "number", min: "0", max: "7", value: "3" }) as HTMLInputElement;
 
     const practice = async (tutorial = false) => {
+      // the tutorial starts straight in the battle: the mouse has to be grabbed now, while this click still counts
+      const canvas = this.app.renderer.domElement;
+      if (tutorial && !isTouch) (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => {});
       // the host loads and builds the map before the match starts
       const done = await showLoading();
       try {
@@ -51,6 +55,7 @@ export class TitleScene implements Scene {
         await this.app.go(new GameScene(this.app, client, init as never, tutorial));
       } catch (e) {
         done();
+        if (document.pointerLockElement) document.exitPointerLock();
         toast(String((e as Error).message ?? e), "error");
       }
     };

@@ -42,7 +42,7 @@ export interface GameData {
   pitchDeg: { min: number; max: number };
   /** the tutorial (docs/tutorial.md): its map, the mech it gives (groups are bitmasks: 1 = group 1, 2 = group 2), the look markers
    *  as [yaw, pitch] degrees from where the pilot faces and how far away they hang, how close to the camera's dot (degrees) counts as
-   *  looking at one, the distances (m) of the two targets and of the walk, how close to the marker arrives, and the share of torso and legs HP the repair step takes */
+   *  looking at one, how close to the marker arrives, and the share of torso and legs HP the repair step takes */
   tutorial: {
     map: string;
     loadout: { chassis: string; weapons: string[]; groups: number[] };
@@ -51,10 +51,13 @@ export interface GameData {
     marks: [number, number][];
     markRange: number;
     aimDeg: number;
-    farTarget: number;
-    nearTarget: number;
-    walk: number;
+    /** where the pilot deploys: x, z and the yaw (degrees) they face; the look markers hang around this point */
+    start: [number, number, number];
+    /** x, z of the two targets, the walk marker, the bulky target and the AI pilot */
+    spots: Record<"far" | "walk" | "near" | "bulky" | "bot", [number, number]>;
     arrive: number;
+    /** "too far" is past a weapon's full-damage distance plus this share of its falloff */
+    reach: number;
     hurt: number;
   };
   /** shots converge on the aim point while the torso is within fullDeg of the camera, not at all beyond noneDeg */

@@ -9,8 +9,8 @@ import { WState, type WeaponState } from "../sim/weaponState";
 export interface TutorialCtx {
   camera: THREE.PerspectiveCamera;
   size(): [number, number];
-  /** the pilot's feet, and the camera's yaw */
-  me(): { x: number; y: number; z: number; yaw: number };
+  /** the pilot's feet */
+  me(): { x: number; y: number; z: number };
   /** the host's sim: a tutorial is an offline match, so it is right here */
   sim(): HostSim | null;
   host(): RoomHost | null;
@@ -78,10 +78,8 @@ class Mark {
 }
 
 interface Step {
-  /** the instruction, as a short uppercase line */
+  /** what to do and with which control, as an uppercase line; `[X]` is drawn as a key */
   text(): string;
-  /** the controls it uses (hidden on touch) */
-  keys(): string[];
   enter(): void;
   /** true once the step is done */
   check(): boolean;
@@ -92,7 +90,7 @@ interface Step {
 }
 
 /**
- * The tutorial (docs/tutorial.md): one action at a time, each shown as a short line with its keys and, where there is
+ * The tutorial (docs/tutorial.md): one action at a time, each shown as a line saying what to do with which control and, where there is
  * something to look at or reach, a marker. Runs in an offline match (session.startPractice with `tutorial`) whose host has
  * no waves: the targets are put there by hand.
  */
@@ -101,10 +99,11 @@ export class Tutorial {
   private readonly root = h("div", { class: "tut" });
   private readonly count = h("span", { class: "tut-n" });
   private readonly text = h("span", { class: "tut-t" });
-  private readonly keys = h("span", { class: "tut-keys" });
   private readonly marksEl = h("div", { class: "hud-tags tut-marks" });
   private steps: Step[];
   private i = -1;
+  /** the step that selects group 2: before it the selected group cannot be changed */
+  private readonly switchAt: number;
   private gap = 0;
   /** seconds in the current step */
   private t = 0;
@@ -112,15 +111,16 @@ export class Tutorial {
   private target = -1;
   private waypoint: THREE.Vector3 | null = null;
   private seenDamaged = false;
-  private firedActive = false;
+  /** what the pilot fired last: a group (the active-group button), or everything */
+  private lastFire: number | "all" | null = null;
   private reloaded = false;
   private reloadOn = false;
-  private firedAll = false;
-  /** the fire group a kill must be made with (0: any) and the strip's note after a rolled-back kill */
-  private need = 0;
+  /** the strip's note after a rolled-back kill */
   private note = "";
   private noteT = 0;
   private botId = -1;
+  /** what is to be destroyed now, and with which group (0: all): the pilot is told when it gets out of reach */
+  private foe: { at: [number, number]; group: number; reached: boolean } | null = null;
   private shown = "";
   private readonly from = new THREE.Vector3();
 
@@ -128,16 +128,17 @@ export class Tutorial {
     hudRoot: HTMLElement,
     private ctx: TutorialCtx,
   ) {
-    this.root.append(this.count, this.text, this.keys);
+    this.root.append(this.count, this.text);
     hudRoot.prepend(this.marksEl);
     hudRoot.append(this.root);
     this.root.classList.add("hidden");
+    const switchGroup = this.switchGroup();
     this.steps = [
       this.look(),
       this.shoot(),
-      this.note_("Destroying machines and pilots scores points. When the time runs out, the pilot with the most score wins."),
+      this.note_("Destroying machines and pilots scores points. When a match's time runs out, the pilot with the most score wins."),
       this.walk(),
-      this.switchGroup(),
+      switchGroup,
       this.close(),
       this.bulky(),
       this.ability(),
@@ -147,27 +148,32 @@ export class Tutorial {
       this.note_("A destroyed pilot leaves a remnant worth score. Drive over it to take it."),
       this.bot(),
     ];
+    this.switchAt = this.steps.indexOf(switchGroup);
+  }
+
+  canSelectGroup(): boolean {
+    return this.i >= this.switchAt;
   }
 
   // ------------------------------------------------------------------ steps
 
   /** a note: says something about the game, asks for nothing */
   private note_(text: string, secs = 7): Step {
-    return { text: () => text, keys: () => [], enter: () => {}, check: () => this.t >= secs, secs };
+    return { text: () => text, enter: () => {}, check: () => this.t >= secs, secs };
   }
 
-  /** hang markers around the pilot; they go as the camera's dot passes over them */
+  /** hang markers around the start point; they go as the camera's dot passes over them */
   private look(): Step {
     return {
-      text: () => `LOOK AT THE MARKERS ${T.marks.length - this.marks.length}/${T.marks.length}`,
-      keys: () => [],
+      text: () => `${this.ctx.touch ? "DRAG THE RIGHT SIDE OF THE SCREEN" : "MOVE THE MOUSE"} TO LOOK AROUND. PUT THE CENTRE DOT ON EACH MARKER ${T.marks.length - this.marks.length}/${T.marks.length}`,
       enter: () => {
-        const me = this.ctx.me();
+        const [x, z, deg] = T.start;
+        const y = (this.ctx.sim()?.groundY(x, z) ?? 0) + EYE;
         for (const [yaw, pitch] of T.marks) {
-          const a = me.yaw + yaw * RAD;
+          const a = (deg + yaw) * RAD;
           const p = pitch * RAD;
           const r = T.markRange;
-          this.marks.push(new Mark(this.marksEl, new THREE.Vector3(me.x + Math.sin(a) * Math.cos(p) * r, me.y + EYE + Math.sin(p) * r, me.z + Math.cos(a) * Math.cos(p) * r), false));
+          this.marks.push(new Mark(this.marksEl, new THREE.Vector3(x + Math.sin(a) * Math.cos(p) * r, y + Math.sin(p) * r, z + Math.cos(a) * Math.cos(p) * r), false));
         }
       },
       check: () => {
@@ -185,52 +191,58 @@ export class Tutorial {
     };
   }
 
-  /** the button that fires the active group, and the one that fires everything (settings can swap them) */
-  private activeBtn() {
-    return this.ctx.swapFire() ? "LMB" : "RMB";
+  /** how to fire the selected group, or every weapon (settings can swap the mouse buttons; touch has a switch) */
+  private fireGroup() {
+    if (this.ctx.touch) return "TAP THE CROSSHAIR SWITCH SO IT IS LIT, THEN HOLD THE BIG FIRE BUTTON";
+    return `HOLD [${this.ctx.swapFire() ? "LMB" : "RMB"}]`;
   }
-  private allBtn() {
-    return this.ctx.swapFire() ? "RMB" : "LMB";
+  private fireAll() {
+    if (this.ctx.touch) return "TAP THE CROSSHAIR SWITCH SO IT IS NOT LIT, THEN HOLD THE BIG FIRE BUTTON";
+    return `HOLD [${this.ctx.swapFire() ? "RMB" : "LMB"}]`;
   }
 
   /**
    * A target that has to fall to one kind of fire: the active group's button (`group` selected) or fire-all. If it falls to
    * the other, it is rolled back: another one stands up and the strip says which button it is about.
    */
-  private killStep(how: "active" | "all", group: number, dist: number, bulky = false): Pick<Step, "enter" | "check" | "leave"> {
+  private killStep(how: "active" | "all", group: number, spot: keyof typeof T.spots): Pick<Step, "enter" | "check" | "leave"> {
     const put = () => {
-      this.need = how === "active" ? group : 0;
-      this.firedActive = false;
-      this.firedAll = false;
-      this.putTarget(dist, bulky);
+      this.lastFire = null;
+      this.foe = { at: T.spots[spot], group, reached: true };
+      this.putTarget(spot);
     };
     return {
       enter: put,
       check: () => {
         if (!this.targetGone()) return false;
-        if (how === "active" ? this.firedActive && !this.firedAll : this.firedAll) return true;
+        // the last button decides: an earlier wrong one (the rolled-back target's) does not count against this kill
+        if (this.lastFire === (how === "active" ? group : "all")) return true;
         this.clearMarks();
-        this.note = how === "active" ? `${this.activeBtn()} FIRES ONE GROUP, NOT ${this.allBtn()}` : `${this.allBtn()} FIRES EVERY GROUP`;
+        this.note = how === "active" ? `TRY AGAIN WITH GROUP ${group} ONLY: ${this.fireGroup()}` : `TRY AGAIN WITH ALL WEAPONS AT ONCE: ${this.fireAll()}`;
         this.noteT = 4;
         put();
         return false;
       },
-      leave: () => this.clearMarks(),
+      leave: () => {
+        this.foe = null;
+        this.clearMarks();
+      },
     };
   }
 
   private shoot(): Step {
-    return { text: () => "DESTROY THE TARGET: ONE FIRE GROUP", keys: () => [this.activeBtn()], ...this.killStep("active", 1, T.farTarget) };
+    return {
+      text: () => `DESTROY THE TARGET WITH YOUR SELECTED WEAPON GROUP (1): AIM AT IT AND ${this.fireGroup()}`,
+      ...this.killStep("active", 1, "far"),
+    };
   }
 
   private walk(): Step {
     return {
-      text: () => "REACH THE MARKER",
-      keys: () => ["W", "A", "S", "D"],
+      text: () => (this.ctx.touch ? "DRAG THE STICK ON THE LEFT TO WALK TO THE MARKER" : "WALK TO THE MARKER WITH [W] [A] [S] [D]; TURN WITH THE MOUSE"),
       enter: () => {
-        const me = this.ctx.me();
-        const [x, z] = this.spot(T.walk);
-        const g = this.ctx.sim()?.groundY(x, z) ?? me.y;
+        const [x, z] = T.spots.walk;
+        const g = this.ctx.sim()?.groundY(x, z) ?? this.ctx.me().y;
         this.waypoint = new THREE.Vector3(x, g + 10, z);
         this.marks.push(new Mark(this.marksEl, this.waypoint, true));
       },
@@ -244,8 +256,7 @@ export class Tutorial {
 
   private switchGroup(): Step {
     return {
-      text: () => "SELECT FIRE GROUP 2",
-      keys: () => ["2"],
+      text: () => `${this.ctx.touch ? "TAP BUTTON 2 AT THE BOTTOM" : "PRESS [2]"} TO SELECT WEAPON GROUP 2, YOUR CLOSE-RANGE WEAPON`,
       enter: () => {},
       check: () => this.ctx.activeGroup() === 2,
     };
@@ -253,18 +264,26 @@ export class Tutorial {
 
   /** group 2 is the close-range weapon: same button, another group */
   private close(): Step {
-    return { text: () => "DESTROY THE TARGET: GROUP 2", keys: () => [this.activeBtn()], ...this.killStep("active", 2, T.nearTarget) };
+    return {
+      text: () => {
+        const select = this.ctx.activeGroup() === 2 ? "" : `${this.ctx.touch ? "TAP BUTTON 2" : "PRESS [2]"}, `;
+        return `DESTROY THE TARGET WITH WEAPON GROUP 2: ${select}AIM AT IT AND ${this.fireGroup()}`;
+      },
+      ...this.killStep("active", 2, "near"),
+    };
   }
 
   /** a bulky target: everything at once */
   private bulky(): Step {
-    return { text: () => "DESTROY THE BULKY TARGET: ALL GROUPS", keys: () => [this.allBtn()], ...this.killStep("all", 0, T.nearTarget * 1.5, true) };
+    return {
+      text: () => `DESTROY THE BULKY TARGET WITH ALL WEAPONS AT ONCE: AIM AT IT AND ${this.fireAll()}`,
+      ...this.killStep("all", 0, "bulky"),
+    };
   }
 
   private ability(): Step {
     return {
-      text: () => `USE ${this.ctx.ability()?.name.toUpperCase() ?? "ABILITY"}`,
-      keys: () => ["SPACE"],
+      text: () => `${this.ctx.touch ? "TAP THE DOUBLE-ARROW BUTTON" : "PRESS [SPACE]"} TO USE YOUR MECH'S ABILITY: ${this.ctx.ability()?.name.toUpperCase() ?? ""}`,
       enter: () => {},
       check: () => !this.ctx.ability() || this.ctx.ability()!.used,
     };
@@ -273,10 +292,10 @@ export class Tutorial {
   /** the last: walk to a marker again, where a half-wrecked AI pilot stands, and destroy it */
   private bot(): Step {
     return {
-      text: () => "REACH THE BOT AND DESTROY IT",
-      keys: () => [this.allBtn()],
+      text: () => `WALK TO THE MARKER AND DESTROY THE ENEMY PILOT: AIM AT IT AND ${this.fireAll()}`,
       enter: () => {
-        const [x, z] = this.spot(T.walk);
+        const [x, z] = T.spots.bot;
+        this.foe = { at: T.spots.bot, group: 0, reached: false };
         this.botId = this.ctx.host()?.tutorialBot(x, z) ?? -1;
         this.marks.push(new Mark(this.marksEl, new THREE.Vector3(x, (this.ctx.sim()?.groundY(x, z) ?? 0) + 24, z), true));
       },
@@ -284,14 +303,16 @@ export class Tutorial {
         const m = this.ctx.sim()?.mechView(this.botId);
         return !m || !m.alive;
       },
-      leave: () => this.clearMarks(),
+      leave: () => {
+        this.foe = null;
+        this.clearMarks();
+      },
     };
   }
 
   private heal(): Step {
     return {
-      text: () => "REPAIR",
-      keys: () => ["H"],
+      text: () => `YOU ARE DAMAGED. ${this.ctx.touch ? "TAP THE + BUTTON" : "PRESS [H]"} AND WAIT FOR THE REPAIR TO FINISH WITHOUT FIRING`,
       enter: () => {
         this.seenDamaged = false;
         this.ctx.sim()?.hurt(this.ctx.myId, T.hurt);
@@ -308,8 +329,10 @@ export class Tutorial {
   /** `R` reloads by hand a weapon that has fired (they also reload by themselves once empty) */
   private reload(): Step {
     return {
-      text: () => (this.lowWeapon() ? "MANUAL RELOAD" : "FIRE, THEN RELOAD BY HAND"),
-      keys: () => (this.lowWeapon() ? ["R"] : [this.allBtn(), "R"]),
+      text: () => {
+        const press = this.ctx.touch ? "TAP THE ROUND-ARROW BUTTON" : "PRESS [R]";
+        return this.lowWeapon() ? `${press} TO RELOAD BY HAND` : `FIRE A FEW SHOTS (${this.ctx.touch ? "THE BIG FIRE BUTTON" : this.fireAll()}), THEN ${press} TO RELOAD`;
+      },
       enter: () => {
         this.reloaded = false;
         this.reloadOn = true;
@@ -327,36 +350,30 @@ export class Tutorial {
     return this.ctx.weapons().some((w) => !!w && w.hp > 0 && w.def.reload === "full" && w.state === WState.Ready && w.ammo < w.def.clip);
   }
 
-  /** the nearest open ground `dist` metres out, looking the way the camera does: level, in sight and without a cliff on the way */
-  private spot(dist: number): [number, number] {
+  /** the line that calls the pilot back, when the longest-reaching weapon for the job is too far to do much */
+  private tooFar(): string | null {
+    const foe = this.foe;
+    if (!foe) return null;
+    const reach = Math.max(
+      0,
+      ...this.ctx.weapons().map((w, i) => (w && w.hp > 0 && (!foe.group || T.loadout.groups[i] & (1 << (foe.group - 1))) ? w.def.optimal + (w.def.range - w.def.optimal) * T.reach : 0)),
+    );
     const me = this.ctx.me();
-    const sim = this.ctx.sim();
-    const straight: [number, number] = [me.x + Math.sin(me.yaw) * dist, me.z + Math.cos(me.yaw) * dist];
-    if (!sim) return straight;
-    for (const off of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4, 1.8, -1.8, 2.4, -2.4, Math.PI]) {
-      const a = me.yaw + off;
-      const x = me.x + Math.sin(a) * dist;
-      const z = me.z + Math.cos(a) * dist;
-      if (Math.abs(x) > sim.map.half - 60 || Math.abs(z) > sim.map.half - 60) continue; // inside the arena walls
-      const g = sim.groundY(x, z);
-      if (!sim.los([me.x, me.y + EYE, me.z], [x, g + 6, z])) continue;
-      let prev = me.y;
-      let flat = true;
-      for (let d = 10; d <= dist && flat; d += 10) {
-        const y = sim.groundY(me.x + Math.sin(a) * d, me.z + Math.cos(a) * d);
-        flat = Math.abs(y - prev) < 7;
-        prev = y;
-      }
-      if (flat) return [x, z];
+    if (!reach) return null;
+    if (Math.hypot(me.x - foe.at[0], me.z - foe.at[1]) <= reach) {
+      foe.reached = true;
+      return null;
     }
-    return straight;
+    // the bot starts out of reach: its own line already says to walk there
+    if (!foe.reached) return null;
+    return `TOO FAR: ${this.ctx.touch ? "DRAG THE LEFT STICK" : "USE [W] [A] [S] [D]"} TO GET BACK WITHIN ${Math.round(reach)} M OF THE TARGET`;
   }
 
-  private putTarget(dist: number, bulky = false) {
+  private putTarget(spot: keyof typeof T.spots) {
     const raid = this.ctx.sim()?.raid;
     if (!raid) return;
-    const [x, z] = this.spot(dist);
-    const n = raid.spawnTarget(x, z, bulky ? "dummy" : "hauler");
+    const [x, z] = T.spots[spot];
+    const n = raid.spawnTarget(x, z, spot === "bulky" ? "dummy" : "hauler");
     this.target = n.id;
     this.marks.push(new Mark(this.marksEl, new THREE.Vector3(x, n.y + 14, z), true));
   }
@@ -379,12 +396,12 @@ export class Tutorial {
 
   /** the pilot fired the active group's button while `group` was active (called from the input tick) */
   pressedActiveFire(group: number) {
-    if (group === this.need) this.firedActive = true;
+    this.lastFire = group;
   }
 
   /** the pilot fired everything (called from the input tick) */
   pressedAllFire() {
-    this.firedAll = true;
+    this.lastFire = "all";
   }
 
   update(dt: number) {
@@ -423,13 +440,11 @@ export class Tutorial {
     this.count.textContent = step.secs !== undefined ? "NOTE" : `${actions.indexOf(step) + 1}/${actions.length}`;
     this.root.classList.toggle("info", step.secs !== undefined);
     if (this.noteT > 0) this.noteT -= 1 / 60;
-    const text = this.noteT > 0 ? this.note : step.text();
-    const keys = this.ctx.touch ? [] : step.keys();
-    const key = text + keys.join();
-    if (key !== this.shown) {
-      this.shown = key;
-      this.text.textContent = text;
-      this.keys.replaceChildren(...keys.map((k) => h("span", { class: "key" }, k)));
+    const text = this.noteT > 0 ? this.note : (this.tooFar() ?? step.text());
+    if (text !== this.shown) {
+      this.shown = text;
+      // odd parts are the `[X]` keys
+      this.text.replaceChildren(...text.split(/\[([^\]]+)\]/).map((part, i) => (i % 2 ? h("span", { class: "key" }, part) : part)));
     }
     const [w, hgt] = this.ctx.size();
     const cam = this.ctx.camera;

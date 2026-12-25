@@ -153,7 +153,7 @@ A developer overlay, not part of the cockpit: `F3` toggles it, so does the in-ga
    - No taglines, role subtitles ("Light Scout"), flavour text, or small explanatory lines under a name.
 2. **Data over prose.** Show facts as labelled values, stats, bars or lamps (`MAP  Highlands`, `PILOTS 3/8`), not sentences.
 3. **Short uppercase nouns** for labels and states: `RELOAD`, `OVERHEAT`, `RANGE`, `READY`, `LIVE`.
-4. **No hints or tutorial sentences in the main UI.** Controls are listed only in the in-game menu, as key/action pairs. The one exception is the [tutorial](tutorial.md), whose lines are short uppercase instructions.
+4. **No hints or tutorial sentences in the main UI.** Controls are listed only in the in-game menu, as key/action pairs. The one exception is the [tutorial](tutorial.md), whose lines are uppercase instructions.
 5. **Terse system messages:** `ROOM FULL`, `CODE COPIED`, `CONNECTING ABC12`, `RIGHT SHOULDER WEAPON OFFLINE`.
 
 ## Decisions

@@ -204,7 +204,13 @@ export class HostSim {
       }
     }
     const c = m.chassis;
-    const yaw = Math.atan2(-best.x, -best.z);
+    let yaw = Math.atan2(-best.x, -best.z);
+    // the tutorial's pilot always deploys on the same spot (docs/tutorial.md)
+    if (this.cfg.tutorial && !m.bot) {
+      const [x, z, deg] = GAME.tutorial.start;
+      best = { ...best, x, z };
+      yaw = (deg * Math.PI) / 180;
+    }
     m.st = { x: best.x, y: this.groundY(best.x, best.z) + 3, z: best.z, legYaw: yaw, torsoYaw: yaw, vy: 0, grounded: false, jumpCd: 0, slow: 0, rep: 0, mode: 0, abHeld: false, rx: 0, rz: 0 };
     m.pitch = 0;
     m.mark = null;
@@ -338,7 +344,7 @@ export class HostSim {
   step(): void {
     if (this.ended) return;
     this.tick++;
-    this.timeLeft -= DT;
+    if (!this.cfg.tutorial) this.timeLeft -= DT; // the tutorial has no time limit
 
     prof.begin("mechs");
     for (const m of this.mechs.values()) {

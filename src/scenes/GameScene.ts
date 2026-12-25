@@ -81,7 +81,7 @@ export class GameScene implements Scene {
   private pickups!: PickupRender;
   /** dead: waiting for the pilot to press Deploy (see showDeath) */
   private dead = false;
-  private deathUi: { timer: HTMLElement; deploy: HTMLButtonElement; stage: PresetStage } | null = null;
+  private deathUi: { timer: HTMLElement; deploy: HTMLButtonElement; stage: PresetStage | null } | null = null;
   /** in the arena at least once: before that, the menu is the first deploy (preset choice and Deploy) */
   private deployed = false;
   /** the presets on the first-deploy menu */
@@ -199,7 +199,7 @@ export class GameScene implements Scene {
         this.refreshBoard();
       }
       const n = /^(?:Digit|Numpad)(\d)$/.exec(code);
-      if (down && n && this.input.locked && +n[1] >= 1 && +n[1] <= GAME.fireGroups) {
+      if (down && n && this.input.locked && (this.tut?.canSelectGroup() ?? true) && +n[1] >= 1 && +n[1] <= GAME.fireGroups) {
         this.activeGroup = +n[1];
         this.hud.setActiveGroup(this.activeGroup);
         this.touch?.setGroup(this.activeGroup);
@@ -236,7 +236,7 @@ export class GameScene implements Scene {
       this.tut = new Tutorial(this.hud.root, {
         camera: this.camera,
         size: () => [this.app.width, this.app.height],
-        me: () => ({ x: this.st.x, y: this.st.y, z: this.st.z, yaw: this.camYaw }),
+        me: () => ({ x: this.st.x, y: this.st.y, z: this.st.z }),
         sim: () => session.host?.sim ?? null,
         host: () => session.host,
         ability: () => (this.myChassis.ability ? { name: this.myChassis.ability.name, used: this.st.jumpCd > 0 } : null),
@@ -251,7 +251,11 @@ export class GameScene implements Scene {
     }
     // pilots enter undeployed: the menu is the first deploy, with the presets to pick from. Deploy is also the
     // gesture pointer lock (or, on touch, fullscreen / landscape lock) needs
-    this.showMenu();
+    if (!this.tut) return this.showMenu();
+    // the tutorial has no first menu: in at once. Should the mouse not be grabbed, the usual menu has Resume
+    this.client.send({ t: "respawn", loadout: this.deployLoadout() });
+    if (isTouch) this.input.lock();
+    else if (!this.input.locked) this.showMenu();
   }
 
   // ----------------------------------------------------------------- roster
@@ -677,7 +681,7 @@ export class GameScene implements Scene {
     prof.time("numbers", () => this.nums.update(dt, this.camera, this.app.width, this.app.height));
     prof.time("pickups", () => this.pickups.update(dt));
     prof.time("menus", () => {
-      this.deathUi?.stage.update(dt);
+      this.deathUi?.stage?.update(dt);
       this.menuStage?.update(dt);
     });
     prof.time("fx", () => this.fx.update(dt, (o, d, len, own) => this.ray(o, d, len, own)));
@@ -937,7 +941,7 @@ export class GameScene implements Scene {
       score = `<small>K</small><span>${mine}</span><small>TOP</small><span>${top}</span><small>/${this.init.scoreLimit}</small>`;
     }
     score += `<small>DMG</small><span>${Math.round(this.myDamage)}</span>`;
-    this.hud.setTop(`<div class="mode">${this.init.mode.toUpperCase()}</div><div class="score">${score}</div><div class="time">${timer}</div>${this.net}`);
+    this.hud.setTop(`<div class="mode">${this.init.mode.toUpperCase()}</div><div class="score">${score}</div>${this.tutorial ? "" : `<div class="time">${timer}</div>`}${this.net}`);
   }
 
   /** link RTT and whether it goes through a TURN relay, refreshed every 2 s */
@@ -984,8 +988,8 @@ export class GameScene implements Scene {
 
   /** the Esc menu; before the first deploy it also holds the presets, and its button deploys */
   private showMenu() {
-    if (this.tut && (!this.deployed || this.tut.done)) return this.showTutorialPanel();
-    const first = !this.deployed;
+    if (this.tut?.done) return this.showTutorialDone();
+    const first = !this.deployed && !this.tut;
     this.menuStage?.dispose();
     this.menuStage = first ? new PresetStage() : null;
     const sens = h("input", { type: "range", min: "0.2", max: "3", step: "0.05" }) as HTMLInputElement;
@@ -1043,17 +1047,15 @@ export class GameScene implements Scene {
     );
   }
 
-  /** the tutorial's own first menu (no presets: the tutorial gives the mech) and its last */
-  private showTutorialPanel() {
-    const done = !!this.tut?.done;
+  /** the tutorial's last panel */
+  private showTutorialDone() {
     this.hud.overlay(
       h(
         "div",
         { class: "panel menu-panel" },
         h("div", { class: "label" }, "Tutorial"),
-        done ? h("h1", null, "Complete") : null,
-        h("button", { class: "btn primary big", onclick: () => (done ? void this.toTitle() : this.firstDeploy()) }, done ? "Finish" : "Start"),
-        done ? null : h("button", { class: "btn small", onclick: () => void this.toTitle() }, "Leave"),
+        h("h1", null, "Complete"),
+        h("button", { class: "btn primary big", onclick: () => void this.toTitle() }, "Finish"),
       ),
       true,
     );
@@ -1127,13 +1129,13 @@ export class GameScene implements Scene {
     const timer = h("div", { class: "mono big" });
     const deploy = h("button", { class: "btn primary big", onclick: () => this.deploy() }, "Deploy") as HTMLButtonElement;
     deploy.disabled = true;
-    const stage = new PresetStage();
+    const stage = this.tut ? null : new PresetStage(); // the tutorial's mech cannot be changed
     this.deathUi = { timer, deploy, stage };
-    this.hud.overlay(h("div", { class: "panel menu-panel death" }, h("div", { class: "label" }, "Destroyed"), timer, stage.el, deploy), true);
+    this.hud.overlay(h("div", { class: "panel menu-panel death" }, h("div", { class: "label" }, "Destroyed"), timer, stage?.el ?? null, deploy), true);
   }
 
   private hideDeathUi() {
-    this.deathUi?.stage.dispose();
+    this.deathUi?.stage?.dispose();
     this.deathUi = null;
   }
 

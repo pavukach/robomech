@@ -98,11 +98,14 @@ export function abilityBurst(c: ChassisDef, st: MoveState): boolean {
 /** a contact this close to vertical (|normal.y| at most this, about 70° and steeper) is a wall the ball can't climb */
 const WALL_NY = 0.35;
 
+/** input (normalised) pointing further back than this walks backwards; above it is a strafe, stick wobble included */
+const BACKWARD_MZ = -0.38;
+
 /**
  * Strafe-style movement: input is camera-relative, legs turn toward the
  * movement direction at the chassis leg turn rate. Speed is reduced while
- * the legs are not aligned with where you want to go. Moving roughly
- * opposite to the legs makes the mech walk backwards at reduced speed.
+ * the legs are not aligned with where you want to go. Only pressing back
+ * walks backwards (legs facing the view), at reduced speed.
  *
  * Shared by host (authoritative) and client (prediction) – must stay deterministic.
  */
@@ -176,12 +179,9 @@ export function stepMove(m: Mover, st: MoveState, inp: MoveInput, legsBroken: bo
     vx = Math.sin(st.legYaw) * speed;
     vz = Math.cos(st.legYaw) * speed;
   } else if (len > 0.01) {
-    let target = moveYaw;
-    let backward = false;
-    if (Math.abs(angleDiff(moveYaw, st.legYaw)) > Math.PI * 0.62) {
-      target = wrapAngle(moveYaw + Math.PI);
-      backward = true;
-    }
+    // by the keys, not by where the legs happen to point: forward after looking behind turns the legs round
+    const backward = mz < BACKWARD_MZ;
+    const target = backward ? wrapAngle(moveYaw + Math.PI) : moveYaw;
     st.legYaw = approachAngle(st.legYaw, target, c.legTurnRate * turnK * dt);
     const align = Math.cos(angleDiff(target, st.legYaw));
     const factor = (0.3 + 0.7 * Math.max(0, align)) * (backward ? 0.65 : 1) * (legsBroken ? 0.5 : 1);

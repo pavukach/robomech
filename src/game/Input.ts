@@ -18,6 +18,7 @@ export class Input {
   private handlers: [EventTarget, string, EventListener][] = [];
 
   constructor(private canvas: HTMLCanvasElement) {
+    this.locked = document.pointerLockElement === canvas; // the tutorial grabs the mouse before the match
     this.on(window, "keydown", (e) => {
       const k = e as KeyboardEvent;
       if (k.code === "Tab" || (this.locked && k.code === "Space")) k.preventDefault();

@@ -26,10 +26,10 @@
     "marks": [[55, 0], [-70, 25], [170, 0]],
     "markRange": 150,
     "aimDeg": 4,
-    "farTarget": 110,
-    "nearTarget": 40,
-    "walk": 150,
+    "start": [-375, -110, 74],
+    "spots": { "far": [-269, -80], "walk": [-227, -133], "near": [-183, -140], "bulky": [-192, -181], "bot": [-79, -156] },
     "arrive": 22,
+    "reach": 0.5,
     "hurt": 0.5
   },
   "pitchDeg": { "min": -35, "max": 45 },

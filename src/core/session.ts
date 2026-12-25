@@ -169,7 +169,7 @@ class Session {
     }
   }
 
-  /** `tutorial`: the tutorial's map and mech (docs/tutorial.md), no waves, no bots, a match that does not run out */
+  /** `tutorial`: the tutorial's map and mech (docs/tutorial.md), no waves, no bots, no time limit */
   async startPractice(map: string, bots: number, tutorial = false): Promise<RoomClient> {
     this.leave();
     const rs: RoomSettings = {
@@ -179,7 +179,7 @@ class Session {
       maxPlayers: 1,
       public: false,
       scoreLimit: 0,
-      timeLimit: tutorial ? 3600 : RAID.duration,
+      timeLimit: RAID.duration, // not counted down in the tutorial
     };
     const host = new RoomHost("PRACTICE", rs, null, null, tutorial ? 0 : bots, tutorial);
     const ch = await host.open();

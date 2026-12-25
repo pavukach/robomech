@@ -2431,7 +2431,8 @@ html[data-touch] .end-panel {
   background: rgba(27, 30, 28, 0.92);
   border: 1px solid var(--edge);
   border-left: 3px solid var(--amber);
-  white-space: nowrap;
+  width: max-content;
+  max-width: min(640px, 92vw);
 }
 .tut.ok {
   border-left-color: var(--green);
@@ -2442,8 +2443,6 @@ html[data-touch] .end-panel {
 /* a note: a sentence or two, asks for nothing */
 .tut.info {
   border-left-color: var(--steel);
-  white-space: normal;
-  max-width: 620px;
 }
 .tut.info .tut-t {
   font-size: 16px;
@@ -2457,18 +2456,23 @@ html[data-touch] .end-panel {
   color: var(--text-2);
 }
 .tut-t {
-  font-size: 18px;
-  letter-spacing: 0.16em;
+  font-size: 16px;
+  line-height: 1.6;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.tut-keys {
-  display: flex;
-  gap: 4px;
-}
-.tut-keys .key {
+.tut-t .key {
   min-width: 26px;
   font-size: 13px;
   padding: 2px 7px;
+}
+/* phones in landscape: the line must not cover the view */
+@media (max-height: 500px) {
+  .tut .tut-t {
+    font-size: 13px;
+    line-height: 1.4;
+    letter-spacing: 0.05em;
+  }
 }
 .tut-marks {
   pointer-events: none;

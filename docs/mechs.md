@@ -65,13 +65,14 @@ Only the **torso** and the **legs** have HP; an arm's health is its weapon's dur
 
 Two independent turn rates per chassis:
 
-- **Legs** turn toward the movement direction. Full speed only when aligned; moving roughly opposite to the legs means walking backwards.
+- **Legs** turn toward the movement direction. Full speed only when aligned. Walking backwards (reduced speed, legs facing the view) is only for pressing **back**, diagonals included; pressing forward after looking behind turns the legs round.
 - **Torso** follows the camera yaw at a limited rate. Weapons point where the torso points, not where the camera looks. Pitch is not rate-limited.
 
 Effect on aiming and HUD: [combat.md](combat.md#aiming).
 
 ## Decisions
 
+- **Legs walking backwards when looking behind** was a complaint about the old rule (backwards whenever the movement pointed away from the legs): the keys now decide, not the legs' heading.
 - **"Halve reload in sphere form instead of disabling it"** was read as: the ball's weapons reload at half speed (not twice as fast). Value: `reloadMul` on the roll ability.
 - **"Weapons retract inside the ball, can't fire but still reload, just slower":** retracted counts as stowed everywhere (no firing, no passives, no barrier, no hit box of their own, `STOWED` on the HUD), except that reloads and recharges keep running at `reloadMul`. A manual reload (R) works while rolled.
 - **Ball inertia** is carried in the movement state (`rx`, `rz`), so prediction replays it exactly. A wall it can't climb takes the speed going into it; slopes and seams in the ground take none (keeping only the speed it actually moved made it crawl up any hill and lose speed on flat ground).
